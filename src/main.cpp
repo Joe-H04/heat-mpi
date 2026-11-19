@@ -149,13 +149,18 @@ int main(int argc, char** argv)
         return err == "help" ? 0 : 1;
     }
 
-    if (p.decomp == "blocks") {
-        if (rank == 0) std::fprintf(stderr, "heat: error: --decomp blocks is not implemented yet\n");
+    if (p.decomp == "serial" && size != 1) {
+        if (rank == 0) std::fprintf(stderr, "heat: error: --decomp serial must run with 1 process (got %d)\n", size);
         MPI_Finalize();
         return 1;
     }
-    if (p.decomp == "serial" && size != 1) {
-        if (rank == 0) std::fprintf(stderr, "heat: error: --decomp serial must run with 1 process (got %d)\n", size);
+    int Py = 1, Px = 1;                     // process grid (rows x columns)
+    if (p.decomp == "strips") Py = size;
+    if (p.decomp == "blocks") block_dims(size, Py, Px);
+    if (p.decomp == "blocks" && (Py > p.N - 1 || Px > p.N - 1)) {
+        if (rank == 0)
+            std::fprintf(stderr, "heat: error: --decomp blocks needs at least one interior row and column "
+                                 "per process (grid %d x %d, N-1 = %d)\n", Py, Px, p.N - 1);
         MPI_Finalize();
         return 1;
     }
@@ -179,7 +184,10 @@ int main(int argc, char** argv)
     // so timing runs on large grids do not gather (N+1)^2 values on rank 0.
     const bool need_field = !p.out.empty() || p.test_case == 'V';
     std::vector<double> u;
-    const Timing tm = (p.decomp == "serial") ? run_serial(p, u) : run_strips(p, u, need_field);
+    Timing tm;
+    if (p.decomp == "serial")      tm = run_serial(p, u);
+    else if (p.decomp == "strips") tm = run_strips(p, u, need_field);
+    else                           tm = run_blocks(p, u, need_field);
     const double t_final = static_cast<double>(p.steps) * p.dt;
 
     // Only rank 0 holds the field and the times
@@ -196,9 +204,9 @@ int main(int argc, char** argv)
     }
 
     // ---- summary line (key=value) ----
-    std::printf("decomp=%s P=%d case=%c N=%d steps=%ld r=%.6g dt=%.6e T=%.6g "
+    std::printf("decomp=%s P=%d Py=%d Px=%d case=%c N=%d steps=%ld r=%.6g dt=%.6e T=%.6g "
                 "t_total=%.6f t_comp=%.6f t_comm=%.6f",
-                p.decomp.c_str(), size, p.test_case, p.N, p.steps, p.r_eff, p.dt, t_final,
+                p.decomp.c_str(), size, Py, Px, p.test_case, p.N, p.steps, p.r_eff, p.dt, t_final,
                 tm.total, tm.comp, tm.comm);
 
     if (p.test_case == 'V') {

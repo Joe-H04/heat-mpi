@@ -62,6 +62,12 @@ Timing run_serial(const Params& p, std::vector<double>& u);
 // the final (N+1)x(N+1) field in u. The returned times are valid on rank 0.
 Timing run_strips(const Params& p, std::vector<double>& u, bool gather);
 
+// blocks.cpp: 2D block decomposition (Part 3); same contract as run_strips
+Timing run_blocks(const Params& p, std::vector<double>& u, bool gather);
+
+// blocks.cpp: process grid Py x Px chosen by MPI_Dims_create (Py >= Px)
+void block_dims(int P, int& Py, int& Px);
+
 // strips.cpp: interior rows owned by `rank` when the N-1 interior rows are split
 // among P processes (the first (N-1) mod P ranks get one extra row)
 void strip_rows(int N, int P, int rank, int& first_row, int& row_count);

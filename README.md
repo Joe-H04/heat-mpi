@@ -72,6 +72,7 @@ Exactly one of `--T` and `--steps` must be given.
 | `src/field.cpp` | initial and boundary conditions of cases 1, 2 and V, exact solution of V |
 | `src/serial.cpp` | serial time loop with two swapped arrays |
 | `src/strips.cpp` | 1D strip decomposition: halo exchange with `MPI_Sendrecv`, `MPI_Gatherv` of the result |
+| `src/blocks.cpp` | 2D block decomposition: Cartesian process grid, rows and `MPI_Type_vector` columns, gather of the blocks |
 | `src/main.cpp` | command line, stability check, output, summary line |
 | `pingpong.cpp`, `hello.cpp` | Part 0 programs |
 
@@ -94,3 +95,22 @@ Exactly one of `--T` and `--steps` must be given.
   for test V) and writes the same file as the serial version.
 - All versions call the same `stencil()` function, so the output is bit-for-bit
   identical to serial (`scripts/check_decomp.sh strips`).
+
+## 2D block decomposition (`--decomp blocks`)
+
+- The P processes form a Py × Px grid chosen by `MPI_Dims_create` (Py ≥ Px; e.g.
+  4 → 2×2, 6 → 3×2, 8 → 4×2), built with `MPI_Cart_create` (non-periodic, no
+  reordering, so rank 0 stays rank 0). Neighbours come from `MPI_Cart_shift`;
+  at the plate's edges they are `MPI_PROC_NULL`.
+- Interior rows are split among the Py process rows and interior columns among
+  the Px process columns, with the same rule as the strips.
+- Each block has a ghost layer on all four sides: (ny+2) rows of (nx+2) values.
+- Halo exchange each step, four `MPI_Sendrecv` shifts: rows up and down (rows are
+  contiguous, sent directly), then columns right and left with a derived datatype
+  `MPI_Type_vector(ny, 1, nx+2, MPI_DOUBLE)` (no hand-made buffer).
+- Corner ghost values are never exchanged: the 5-point stencil only reads the
+  four direct neighbours.
+- For the output, each rank packs its block, rank 0 gathers them with
+  `MPI_Gatherv` and places each block in the full field. The file is bit-for-bit
+  identical to serial (`scripts/check_decomp.sh blocks`).
+- The summary line gives the grid as `Py=… Px=…`.
