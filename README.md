@@ -60,6 +60,8 @@ Exactly one of `--T` and `--steps` must be given.
 |---|---|
 | `scripts/check_decomp.sh [strips\|blocks]` | runs serial and the parallel version for cases 1, 2, V, several N and P = 1–4, and checks with `cmp` that the field files are bit-for-bit identical (set `MPIRUN` to run across the cluster; see the script's header) |
 | `scripts/compare_fields.py a.bin b.bin` | largest difference between two field files |
+| `scripts/perf_runs.py` | Part 4: all performance runs (baseline, strong and weak scaling, 3 repeats), resumable, raw lines in `results/perf/runs.csv` |
+| `scripts/perf_analyze.py` | Part 4: medians, spread, speed-up, efficiency, communication share, performance model, plots → `results/perf/` |
 | `scripts/convergence.py [exe] [r]` | Task 7.2 convergence study on test V → `results/convergence.csv`, `results/convergence.png` |
 | `scripts/plot_field.py file.bin N [out.png]` | heat map of a field file |
 | `scripts/fit_pingpong.py results/pp_*.csv` | latency t_s and bandwidth from the ping-pong runs |
@@ -114,3 +116,25 @@ Exactly one of `--T` and `--steps` must be given.
   `MPI_Gatherv` and places each block in the full field. The file is bit-for-bit
   identical to serial (`scripts/check_decomp.sh blocks`).
 - The summary line gives the grid as `Py=… Px=…`.
+
+## Performance study (Part 4)
+
+Run from `~/heat` on heat-mac, with heat-mac first in `~/hosts`, laptops plugged
+in, heavy applications closed, nothing else running in the VMs:
+
+```bash
+python3 scripts/perf_runs.py --quick        # 1-minute smoke test (results/perf_quick)
+python3 scripts/perf_runs.py                # the full study (hours); Ctrl+C and rerun to resume
+python3 scripts/perf_analyze.py             # tables, model and plots in results/perf/
+```
+
+- Every run uses case 2, `--steps 500`, `--r 0.24`, and is repeated 3 times;
+  tables report the median and the spread ((max − min) / median).
+- Strong scaling: N = 512, 2048, 8192, P = 1 … 8, strips and blocks,
+  `--map-by node` (round robin over the VMs) and `--map-by slot` (fill each VM first).
+- Weak scaling: about 1024 × 1024 nodes per process, N = 1024·√P.
+- The summary line of every run records the machines it ran on (`hosts=`),
+  which the model uses.
+- The model (Task 8.2): time per step = (nodes of the largest block) × (time per
+  node of the slowest VM taking part, from the baseline) + Σ over messages
+  (t_s + 8·m·t_w) with t_s, t_w of the slowest link taking part (ping-pong).

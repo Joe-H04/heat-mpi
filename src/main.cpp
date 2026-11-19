@@ -113,6 +113,35 @@ bool parse(int argc, char** argv, Params& p, std::string& err)
     return true;
 }
 
+// Which machines the ranks ran on, in rank order of first appearance, e.g.
+// "heat-mac:4,heat-win1:2,heat-win2:2". Collective: every rank must call it.
+// Returns the text on rank 0 and the number of machines in `nodes`.
+std::string hosts_summary(int rank, int size, int& nodes)
+{
+    char name[MPI_MAX_PROCESSOR_NAME] = {0};
+    int len = 0;
+    MPI_Get_processor_name(name, &len);
+    std::vector<char> all(rank == 0 ? static_cast<std::size_t>(size) * MPI_MAX_PROCESSOR_NAME : 1);
+    MPI_Gather(name, MPI_MAX_PROCESSOR_NAME, MPI_CHAR, all.data(), MPI_MAX_PROCESSOR_NAME, MPI_CHAR,
+               0, MPI_COMM_WORLD);
+    nodes = 0;
+    if (rank != 0) return "";
+    std::vector<std::string> names;
+    std::vector<int> counts;
+    for (int q = 0; q < size; ++q) {
+        const std::string h(&all[static_cast<std::size_t>(q) * MPI_MAX_PROCESSOR_NAME]);
+        std::size_t k = 0;
+        while (k < names.size() && names[k] != h) ++k;
+        if (k == names.size()) { names.push_back(h); counts.push_back(0); }
+        ++counts[k];
+    }
+    std::string s;
+    for (std::size_t k = 0; k < names.size(); ++k)
+        s += (k ? "," : "") + names[k] + ":" + std::to_string(counts[k]);
+    nodes = static_cast<int>(names.size());
+    return s;
+}
+
 bool little_endian()
 {
     const std::uint16_t x = 1;
@@ -190,6 +219,10 @@ int main(int argc, char** argv)
     else                           tm = run_blocks(p, u, need_field);
     const double t_final = static_cast<double>(p.steps) * p.dt;
 
+    // after the timed loop, so it does not affect the times
+    int nodes = 0;
+    const std::string hosts = hosts_summary(rank, size, nodes);
+
     // Only rank 0 holds the field and the times
     if (rank != 0) {
         MPI_Finalize();
@@ -205,9 +238,9 @@ int main(int argc, char** argv)
 
     // ---- summary line (key=value) ----
     std::printf("decomp=%s P=%d Py=%d Px=%d case=%c N=%d steps=%ld r=%.6g dt=%.6e T=%.6g "
-                "t_total=%.6f t_comp=%.6f t_comm=%.6f",
+                "t_total=%.6f t_comp=%.6f t_comm=%.6f nodes=%d hosts=%s",
                 p.decomp.c_str(), size, Py, Px, p.test_case, p.N, p.steps, p.r_eff, p.dt, t_final,
-                tm.total, tm.comp, tm.comm);
+                tm.total, tm.comp, tm.comm, nodes, hosts.c_str());
 
     if (p.test_case == 'V') {
         // error against the exact solution, over all nodes (boundary error is 0)
