@@ -1,0 +1,207 @@
+// main.cpp -- command-line interface, stability check, output and summary line
+#include "common.hpp"
+
+#include <mpi.h>
+
+#include <cerrno>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+void usage()
+{
+    std::fprintf(stderr,
+        "usage: heat --case {1|2|V} --N <intervals> --r <alpha*dt/h^2>\n"
+        "            (--T <final time> | --steps <count>)\n"
+        "            [--out <file>] [--decomp serial|strips|blocks] [--force]\n"
+        "\n"
+        "  --case    1: four hot edges, 2: hot top and bottom, V: verification test\n"
+        "  --N       number of intervals per direction (grid of (N+1)x(N+1) nodes)\n"
+        "  --r       alpha*dt/h^2; must be <= 0.25 (stability limit)\n"
+        "  --T       final time; dt is chosen so T/dt is an integer and r is not exceeded\n"
+        "  --steps   fixed number of time steps (dt = r*h^2)\n"
+        "  --out     write the final field: raw little-endian doubles, row-major\n"
+        "  --decomp  serial (default), strips or blocks\n"
+        "  --force   run even if r is unstable (only for the Task 6.7 experiment)\n");
+}
+
+bool to_long(const char* s, long& v)
+{
+    errno = 0;
+    char* end = nullptr;
+    v = std::strtol(s, &end, 10);
+    return errno == 0 && end != s && *end == '\0';
+}
+
+bool to_double(const char* s, double& v)
+{
+    errno = 0;
+    char* end = nullptr;
+    v = std::strtod(s, &end);
+    return errno == 0 && end != s && *end == '\0' && std::isfinite(v);
+}
+
+// Parses argv into p. Returns false and sets err on any problem.
+bool parse(int argc, char** argv, Params& p, std::string& err)
+{
+    for (int k = 1; k < argc; ++k) {
+        const std::string a = argv[k];
+        if (a == "--help" || a == "-h") { err = "help"; return false; }
+        if (a == "--force") { p.force = true; continue; }
+
+        if (k + 1 >= argc) { err = "missing value after " + a; return false; }
+        const char* v = argv[++k];
+
+        if (a == "--case") {
+            const std::string s = v;
+            if (s == "1" || s == "2") p.test_case = s[0];
+            else if (s == "V" || s == "v") p.test_case = 'V';
+            else { err = "--case must be 1, 2 or V"; return false; }
+        } else if (a == "--N") {
+            long n;
+            if (!to_long(v, n) || n < 2 || n > 1000000) { err = "--N must be an integer >= 2"; return false; }
+            p.N = static_cast<int>(n);
+        } else if (a == "--r") {
+            if (!to_double(v, p.r) || p.r <= 0.0) { err = "--r must be a positive number"; return false; }
+        } else if (a == "--T") {
+            if (!to_double(v, p.T) || p.T <= 0.0) { err = "--T must be a positive number"; return false; }
+        } else if (a == "--steps") {
+            if (!to_long(v, p.steps) || p.steps < 0) { err = "--steps must be an integer >= 0"; return false; }
+        } else if (a == "--out") {
+            p.out = v;
+        } else if (a == "--decomp") {
+            p.decomp = v;
+            if (p.decomp != "serial" && p.decomp != "strips" && p.decomp != "blocks") {
+                err = "--decomp must be serial, strips or blocks"; return false;
+            }
+        } else {
+            err = "unknown option " + a; return false;
+        }
+    }
+
+    if ((p.T > 0.0) == (p.steps >= 0)) { err = "give exactly one of --T and --steps"; return false; }
+
+    // Stability check (Task 6.3): the explicit 2D scheme is stable only for r <= 1/4.
+    if (p.r > R_MAX && !p.force) {
+        char buf[256];
+        std::snprintf(buf, sizeof buf,
+            "r = %g is unstable: the explicit 2D scheme requires r = alpha*dt/h^2 <= %g "
+            "(von Neumann analysis, Task 6.3). Use a smaller --r.", p.r, R_MAX);
+        err = buf;
+        return false;
+    }
+
+    // Time step (alpha = 1)
+    p.h = 1.0 / p.N;
+    const double h2 = p.h * p.h;
+    if (p.steps >= 0) {
+        p.dt = p.r * h2;
+    } else {
+        // smallest number of steps with dt <= r*h^2; the small tolerance stops
+        // rounding (e.g. 64.000000001) from adding a step
+        p.steps = static_cast<long>(std::ceil(p.T / (p.r * h2) - 1e-9));
+        if (p.steps < 1) p.steps = 1;
+        p.dt = p.T / static_cast<double>(p.steps);
+    }
+    p.r_eff = p.dt / h2;
+    return true;
+}
+
+bool little_endian()
+{
+    const std::uint16_t x = 1;
+    unsigned char b;
+    std::memcpy(&b, &x, 1);
+    return b == 1;
+}
+
+bool write_field(const std::string& file, const std::vector<double>& u)
+{
+    std::FILE* f = std::fopen(file.c_str(), "wb");
+    if (!f) return false;
+    const std::size_t written = std::fwrite(u.data(), sizeof(double), u.size(), f);
+    return std::fclose(f) == 0 && written == u.size();
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    MPI_Init(&argc, &argv);
+    int rank = 0, size = 1;
+    MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &size);
+
+    Params p;
+    std::string err;
+    if (!parse(argc, argv, p, err)) {
+        if (rank == 0) {
+            if (err != "help") std::fprintf(stderr, "heat: error: %s\n\n", err.c_str());
+            usage();
+        }
+        MPI_Finalize();
+        return err == "help" ? 0 : 1;
+    }
+
+    if (p.decomp != "serial") {
+        if (rank == 0) std::fprintf(stderr, "heat: error: --decomp %s is not implemented yet\n", p.decomp.c_str());
+        MPI_Finalize();
+        return 1;
+    }
+    if (size != 1) {
+        if (rank == 0) std::fprintf(stderr, "heat: error: --decomp serial must run with 1 process (got %d)\n", size);
+        MPI_Finalize();
+        return 1;
+    }
+    if (!little_endian()) {
+        std::fprintf(stderr, "heat: error: this machine is not little-endian\n");
+        MPI_Finalize();
+        return 1;
+    }
+    if (p.r_eff > R_MAX && rank == 0)
+        std::fprintf(stderr, "heat: warning: running with unstable r = %g because of --force\n", p.r_eff);
+
+    // ---- time stepping ----
+    std::vector<double> u;
+    const double t_comp = run_serial(p, u);
+    const double t_comm = 0.0;
+    const double t_total = t_comp + t_comm;
+    const double t_final = static_cast<double>(p.steps) * p.dt;
+
+    // ---- output ----
+    if (!p.out.empty() && !write_field(p.out, u)) {
+        std::fprintf(stderr, "heat: error: could not write %s\n", p.out.c_str());
+        MPI_Finalize();
+        return 1;
+    }
+
+    // ---- summary line (key=value) ----
+    std::printf("decomp=%s P=%d case=%c N=%d steps=%ld r=%.6g dt=%.6e T=%.6g "
+                "t_total=%.6f t_comp=%.6f t_comm=%.6f",
+                p.decomp.c_str(), size, p.test_case, p.N, p.steps, p.r_eff, p.dt, t_final,
+                t_total, t_comp, t_comm);
+
+    if (p.test_case == 'V') {
+        // error against the exact solution, over all nodes (boundary error is 0)
+        const int nx = p.N + 1;
+        double e_inf = 0.0, e_sq = 0.0;
+        for (int j = 0; j <= p.N; ++j)
+            for (int i = 0; i <= p.N; ++i) {
+                const double e = u[idx(i, j, nx)] - exact_V(i * p.h, j * p.h, t_final);
+                e_inf = std::fmax(e_inf, std::fabs(e));
+                e_sq += e * e;
+            }
+        const double e_l2 = std::sqrt(p.h * p.h * e_sq);   // ||e||_{2,h}
+        std::printf(" err_inf=%.6e err_l2=%.6e", e_inf, e_l2);
+    }
+    std::printf("\n");
+
+    MPI_Finalize();
+    return 0;
+}
