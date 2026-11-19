@@ -149,13 +149,20 @@ int main(int argc, char** argv)
         return err == "help" ? 0 : 1;
     }
 
-    if (p.decomp != "serial") {
-        if (rank == 0) std::fprintf(stderr, "heat: error: --decomp %s is not implemented yet\n", p.decomp.c_str());
+    if (p.decomp == "blocks") {
+        if (rank == 0) std::fprintf(stderr, "heat: error: --decomp blocks is not implemented yet\n");
         MPI_Finalize();
         return 1;
     }
-    if (size != 1) {
+    if (p.decomp == "serial" && size != 1) {
         if (rank == 0) std::fprintf(stderr, "heat: error: --decomp serial must run with 1 process (got %d)\n", size);
+        MPI_Finalize();
+        return 1;
+    }
+    if (p.decomp == "strips" && size > p.N - 1) {
+        if (rank == 0)
+            std::fprintf(stderr, "heat: error: --decomp strips needs at least one interior row per process "
+                                 "(P = %d > N-1 = %d)\n", size, p.N - 1);
         MPI_Finalize();
         return 1;
     }
@@ -168,24 +175,31 @@ int main(int argc, char** argv)
         std::fprintf(stderr, "heat: warning: running with unstable r = %g because of --force\n", p.r_eff);
 
     // ---- time stepping ----
+    // The full field is only assembled when it is needed (output file or test V),
+    // so timing runs on large grids do not gather (N+1)^2 values on rank 0.
+    const bool need_field = !p.out.empty() || p.test_case == 'V';
     std::vector<double> u;
-    const double t_comp = run_serial(p, u);
-    const double t_comm = 0.0;
-    const double t_total = t_comp + t_comm;
+    const Timing tm = (p.decomp == "serial") ? run_serial(p, u) : run_strips(p, u, need_field);
     const double t_final = static_cast<double>(p.steps) * p.dt;
 
+    // Only rank 0 holds the field and the times
+    if (rank != 0) {
+        MPI_Finalize();
+        return 0;
+    }
+
     // ---- output ----
+    int status = 0;
     if (!p.out.empty() && !write_field(p.out, u)) {
         std::fprintf(stderr, "heat: error: could not write %s\n", p.out.c_str());
-        MPI_Finalize();
-        return 1;
+        status = 1;
     }
 
     // ---- summary line (key=value) ----
     std::printf("decomp=%s P=%d case=%c N=%d steps=%ld r=%.6g dt=%.6e T=%.6g "
                 "t_total=%.6f t_comp=%.6f t_comm=%.6f",
                 p.decomp.c_str(), size, p.test_case, p.N, p.steps, p.r_eff, p.dt, t_final,
-                t_total, t_comp, t_comm);
+                tm.total, tm.comp, tm.comm);
 
     if (p.test_case == 'V') {
         // error against the exact solution, over all nodes (boundary error is 0)
@@ -203,5 +217,5 @@ int main(int argc, char** argv)
     std::printf("\n");
 
     MPI_Finalize();
-    return 0;
+    return status;
 }

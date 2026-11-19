@@ -48,5 +48,20 @@ double initial_value(char test_case, int i, int j, int N);
 double exact_V(double x, double y, double t);
 void init_field(const Params& p, std::vector<double>& u); // full (N+1)x(N+1) grid
 
-// serial.cpp: runs the time loop, leaves the final field in u, returns loop time in s
-double run_serial(const Params& p, std::vector<double>& u);
+// Times of the time-stepping loop, in seconds (for parallel runs: maximum over ranks)
+struct Timing {
+    double total = 0.0; // whole loop
+    double comp = 0.0;  // computing the update
+    double comm = 0.0;  // halo exchange
+};
+
+// serial.cpp: runs the time loop and leaves the final (N+1)x(N+1) field in u
+Timing run_serial(const Params& p, std::vector<double>& u);
+
+// strips.cpp: 1D strip decomposition (Part 2). If gather is true, rank 0 receives
+// the final (N+1)x(N+1) field in u. The returned times are valid on rank 0.
+Timing run_strips(const Params& p, std::vector<double>& u, bool gather);
+
+// strips.cpp: interior rows owned by `rank` when the N-1 interior rows are split
+// among P processes (the first (N-1) mod P ranks get one extra row)
+void strip_rows(int N, int P, int rank, int& first_row, int& row_count);

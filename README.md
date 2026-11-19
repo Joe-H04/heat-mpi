@@ -58,6 +58,8 @@ Exactly one of `--T` and `--steps` must be given.
 
 | Script | What it does |
 |---|---|
+| `scripts/check_decomp.sh [strips\|blocks]` | runs serial and the parallel version for cases 1, 2, V, several N and P = 1–4, and checks with `cmp` that the field files are bit-for-bit identical (set `MPIRUN` to run across the cluster; see the script's header) |
+| `scripts/compare_fields.py a.bin b.bin` | largest difference between two field files |
 | `scripts/convergence.py [exe] [r]` | Task 7.2 convergence study on test V → `results/convergence.csv`, `results/convergence.png` |
 | `scripts/plot_field.py file.bin N [out.png]` | heat map of a field file |
 | `scripts/fit_pingpong.py results/pp_*.csv` | latency t_s and bandwidth from the ping-pong runs |
@@ -69,5 +71,26 @@ Exactly one of `--T` and `--steps` must be given.
 | `src/common.hpp` | parameters, the indexing function `idx`, the update `stencil` (shared by every decomposition) |
 | `src/field.cpp` | initial and boundary conditions of cases 1, 2 and V, exact solution of V |
 | `src/serial.cpp` | serial time loop with two swapped arrays |
+| `src/strips.cpp` | 1D strip decomposition: halo exchange with `MPI_Sendrecv`, `MPI_Gatherv` of the result |
 | `src/main.cpp` | command line, stability check, output, summary line |
 | `pingpong.cpp`, `hello.cpp` | Part 0 programs |
+
+## 1D strip decomposition (`--decomp strips`)
+
+- The N−1 interior rows are split into P contiguous strips; when N−1 is not
+  divisible by P, the first (N−1) mod P ranks get one extra row. Rank 0 owns the
+  bottom strip, rank P−1 the top one. P may be at most N−1.
+- Each rank stores its rows plus a ghost row below and above (local array of
+  nlocal+2 rows of N+1 values). On ranks 0 and P−1 the outer ghost row is the
+  plate's boundary row.
+- Every step starts with the halo exchange, two `MPI_Sendrecv` shifts:
+  (1) send the top owned row up, receive the bottom ghost row from below;
+  (2) send the bottom owned row down, receive the top ghost row from above.
+  The neighbours outside the plate are `MPI_PROC_NULL`, so every rank runs the same code.
+- Each row is one message of N+1 doubles sent straight from the array (no packing).
+- Exchange and computation are timed separately; the summary line reports the
+  maximum over ranks of each (`MPI_Reduce` with `MPI_MAX`).
+- Rank 0 assembles the field with `MPI_Gatherv` (only when `--out` is given or
+  for test V) and writes the same file as the serial version.
+- All versions call the same `stencil()` function, so the output is bit-for-bit
+  identical to serial (`scripts/check_decomp.sh strips`).

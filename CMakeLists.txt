@@ -11,6 +11,7 @@ add_executable(heat
     src/main.cpp
     src/field.cpp
     src/serial.cpp
+    src/strips.cpp
 )
 
 # -O2 as required; -ffp-contract=off so x86-64 and ARM64 give identical results

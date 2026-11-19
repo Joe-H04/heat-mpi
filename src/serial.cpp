@@ -6,7 +6,7 @@
 #include <utility>
 #include <vector>
 
-double run_serial(const Params& p, std::vector<double>& u)
+Timing run_serial(const Params& p, std::vector<double>& u)
 {
     const int N = p.N;
     const int nx = N + 1;
@@ -33,5 +33,10 @@ double run_serial(const Params& p, std::vector<double>& u)
     const double t_loop = MPI_Wtime() - t0;
 
     u = std::move(u_old);                   // after the last swap u_old holds the newest level
-    return t_loop;
+
+    Timing t;
+    t.total = t_loop;
+    t.comp = t_loop;
+    t.comm = 0.0;
+    return t;
 }
