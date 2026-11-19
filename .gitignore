@@ -1,0 +1,5 @@
+/hello
+/pingpong
+/heat
+build/
+*.bin
