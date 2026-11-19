@@ -1,0 +1,32 @@
+Performance model parameters
+  link mac (same VM)          t_s =       3.5 us   bandwidth =   12487.3 MB/s
+  link win1 (same VM)         t_s =       3.7 us   bandwidth =    7373.9 MB/s
+  link win2 (same VM)         t_s =       2.6 us   bandwidth =   12462.8 MB/s
+  link mac<->win1             t_s =    3277.1 us   bandwidth =      21.4 MB/s
+  link mac<->win2             t_s =    2161.5 us   bandwidth =      68.5 MB/s
+  link win1<->win2            t_s =    1363.7 us   bandwidth =      29.5 MB/s
+  heat-mac     tau (ns/node/step): N=512:0.56  N=1024:0.50  N=2048:0.52  N=4096:0.52  N=8192:0.50
+  heat-win1    tau (ns/node/step): N=512:0.75  N=1024:0.84  N=2048:1.12  N=4096:1.00  N=8192:1.02
+  heat-win2    tau (ns/node/step): N=512:0.52  N=1024:0.50  N=2048:0.56  N=4096:0.58  N=8192:0.59
+
+Crossover (model): smallest N for which P processes beat P = 1
+  strips map=node P=2 on mac,win1         -> never for N <= 32768
+  strips map=node P=4 on mac,win1,win2    -> N >= 8192
+  strips map=node P=8 on mac,win1,win2    -> N >= 8192
+  strips map=slot P=2 on mac              -> N >= 256
+  strips map=slot P=4 on mac              -> N >= 256
+  strips map=slot P=8 on mac,win1,win2    -> N >= 8192
+  blocks map=node P=2 on mac,win1         -> never for N <= 32768
+  blocks map=node P=4 on mac,win1,win2    -> N >= 16384
+  blocks map=node P=8 on mac,win1,win2    -> N >= 8192
+  blocks map=slot P=2 on mac              -> N >= 256
+  blocks map=slot P=4 on mac              -> N >= 256
+  blocks map=slot P=8 on mac,win1,win2    -> N >= 8192
+
+Real cluster prediction (t_s = 1 us, bandwidth = 10 GB/s, same compute speed), speed-up with all slots, map=node:
+  strips N=512   P=8: your cluster S =   0.02   real cluster S =   5.37
+  strips N=2048  P=8: your cluster S =   0.25   real cluster S =   3.67
+  strips N=8192  P=8: your cluster S =   1.57   real cluster S =   3.89
+  blocks N=512   P=8: your cluster S =   0.01   real cluster S =   5.03
+  blocks N=2048  P=8: your cluster S =   0.15   real cluster S =   3.66
+  blocks N=8192  P=8: your cluster S =   1.27   real cluster S =   3.89
