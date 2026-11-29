@@ -29,7 +29,7 @@ void block_dims(int P, int& Py, int& Px)
     Px = dims[1];
 }
 
-Timing run_blocks(const Params& p, std::vector<double>& u, bool gather)
+Timing run_blocks(const Params& p, std::vector<double>& u, bool gather, Snapshots& snap)
 {
     int P = 1;
     MPI_Comm_size(MPI_COMM_WORLD, &P);
@@ -76,11 +76,73 @@ Timing run_blocks(const Params& p, std::vector<double>& u, bool gather)
     MPI_Type_vector(ny, 1, lx, MPI_DOUBLE, &column);
     MPI_Type_commit(&column);
 
+    // ---- assemble the full field on rank 0 (collective) ----
+    // A block is not contiguous in the global array, so every rank packs its
+    // owned nodes row by row, rank 0 gathers the packed blocks with MPI_Gatherv
+    // and copies each one to its place.
+    auto assemble = [&](std::vector<double>& full) {
+        std::vector<double> mine_packed(static_cast<std::size_t>(nx) * ny);
+        for (int k = 1; k <= ny; ++k)
+            for (int a = 1; a <= nx; ++a)
+                mine_packed[static_cast<std::size_t>(k - 1) * nx + (a - 1)] = u_old[idx(a, k, lx)];
+
+        std::vector<int> counts, displs;
+        std::vector<double> all;
+        if (rank == 0) {
+            counts.resize(P);
+            displs.resize(P);
+            int offset = 0;
+            for (int q = 0; q < P; ++q) {
+                int c[2];
+                MPI_Cart_coords(cart, q, 2, c);
+                int jq, nyq, iq, nxq;
+                strip_rows(N, Py, c[0], jq, nyq);
+                strip_rows(N, Px, c[1], iq, nxq);
+                counts[q] = nxq * nyq;
+                displs[q] = offset;
+                offset += counts[q];
+            }
+            all.resize(static_cast<std::size_t>(offset));
+        }
+        MPI_Gatherv(mine_packed.data(), nx * ny, MPI_DOUBLE,
+                    rank == 0 ? all.data() : nullptr, counts.data(), displs.data(), MPI_DOUBLE,
+                    0, cart);
+
+        if (rank == 0) {
+            const int gx = N + 1;
+            init_field(p, full);            // boundary values (interior is overwritten below)
+            for (int q = 0; q < P; ++q) {
+                int c[2];
+                MPI_Cart_coords(cart, q, 2, c);
+                int jq, nyq, iq, nxq;
+                strip_rows(N, Py, c[0], jq, nyq);
+                strip_rows(N, Px, c[1], iq, nxq);
+                const double* src = all.data() + displs[q];
+                for (int k = 0; k < nyq; ++k)
+                    for (int a = 0; a < nxq; ++a)
+                        full[idx(iq + a, jq + k, gx)] = src[static_cast<std::size_t>(k) * nxq + a];
+            }
+        }
+    };
+
+    // write the snapshots due after n steps (live demo only; not timed)
+    std::vector<double> frame;
+    auto take_snapshots = [&](long n) {
+        while (snap.due(n)) {
+            const double ts = MPI_Wtime();
+            assemble(frame);
+            if (rank == 0) std::fwrite(frame.data(), sizeof(double), frame.size(), snap.file);
+            snap.seconds += MPI_Wtime() - ts;
+            ++snap.next;
+        }
+    };
+
     double t_comp = 0.0, t_comm = 0.0;
     MPI_Barrier(cart);
     const double t_start = MPI_Wtime();
 
     for (long s = 0; s < p.steps; ++s) {
+        take_snapshots(s);
         const double t0 = MPI_Wtime();
 
         // rows: my top owned row up / bottom ghost row from below
@@ -114,60 +176,15 @@ Timing run_blocks(const Params& p, std::vector<double>& u, bool gather)
         t_comm += t1 - t0;
         t_comp += t2 - t1;
     }
-    const double t_total = MPI_Wtime() - t_start;
+    take_snapshots(p.steps);
+    const double t_total = MPI_Wtime() - t_start - snap.seconds;
 
     const double mine[3] = {t_total, t_comp, t_comm};
     double worst[3] = {0.0, 0.0, 0.0};
     MPI_Reduce(mine, worst, 3, MPI_DOUBLE, MPI_MAX, 0, cart);
 
-    // ---- assemble the full field on rank 0 ----
-    // A block is not contiguous in the global array, so every rank packs its
-    // owned nodes row by row, rank 0 gathers the packed blocks with MPI_Gatherv
-    // and copies each one to its place.
-    if (gather) {
-        std::vector<double> mine_packed(static_cast<std::size_t>(nx) * ny);
-        for (int k = 1; k <= ny; ++k)
-            for (int a = 1; a <= nx; ++a)
-                mine_packed[static_cast<std::size_t>(k - 1) * nx + (a - 1)] = u_old[idx(a, k, lx)];
-
-        std::vector<int> counts, displs;
-        std::vector<double> all;
-        if (rank == 0) {
-            counts.resize(P);
-            displs.resize(P);
-            int offset = 0;
-            for (int q = 0; q < P; ++q) {
-                int c[2];
-                MPI_Cart_coords(cart, q, 2, c);
-                int jq, nyq, iq, nxq;
-                strip_rows(N, Py, c[0], jq, nyq);
-                strip_rows(N, Px, c[1], iq, nxq);
-                counts[q] = nxq * nyq;
-                displs[q] = offset;
-                offset += counts[q];
-            }
-            all.resize(static_cast<std::size_t>(offset));
-        }
-        MPI_Gatherv(mine_packed.data(), nx * ny, MPI_DOUBLE,
-                    rank == 0 ? all.data() : nullptr, counts.data(), displs.data(), MPI_DOUBLE,
-                    0, cart);
-
-        if (rank == 0) {
-            const int gx = N + 1;
-            init_field(p, u);               // boundary values (interior is overwritten below)
-            for (int q = 0; q < P; ++q) {
-                int c[2];
-                MPI_Cart_coords(cart, q, 2, c);
-                int jq, nyq, iq, nxq;
-                strip_rows(N, Py, c[0], jq, nyq);
-                strip_rows(N, Px, c[1], iq, nxq);
-                const double* src = all.data() + displs[q];
-                for (int k = 0; k < nyq; ++k)
-                    for (int a = 0; a < nxq; ++a)
-                        u[idx(iq + a, jq + k, gx)] = src[static_cast<std::size_t>(k) * nxq + a];
-            }
-        }
-    }
+    // ---- assemble the final field on rank 0 ----
+    if (gather) assemble(u);
 
     MPI_Type_free(&column);
     MPI_Comm_free(&cart);

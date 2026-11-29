@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Heat diffusion on the MPI cluster</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --line: #30363d; --text: #e6edf3; --muted: #8b949e;
+    --accent: #f0883e; --ok: #3fb950; --bad: #f85149;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+               font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  #app { display: grid; grid-template-columns: 330px 1fr; height: 100%; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); padding: 18px 18px 12px;
+          overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 17px; margin: 0; line-height: 1.3; }
+  .sub { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+  .cases { display: flex; gap: 8px; }
+  .cases button { flex: 1; padding: 9px 6px; border-radius: 8px; border: 1px solid var(--line);
+                  background: transparent; color: var(--text); cursor: pointer; font-size: 13.5px; }
+  .cases button.active { border-color: var(--accent); background: rgba(240,136,62,.13); color: #ffb77a; }
+  .cases button:disabled { opacity: .35; cursor: default; }
+  .desc { color: var(--muted); font-size: 12.5px; min-height: 36px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; }
+  .card .k { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+  .card .v { font-size: 15px; font-variant-numeric: tabular-nums; margin-top: 1px; }
+  .card.wide { grid-column: 1 / -1; }
+  .hosts span { display: inline-block; margin: 2px 4px 0 0; padding: 1px 7px; border-radius: 10px;
+                background: #21262d; font-size: 12px; }
+  .badge { border-radius: 8px; padding: 9px 11px; font-weight: 600; font-size: 13.5px; }
+  .badge.ok { background: rgba(63,185,80,.13); color: var(--ok); border: 1px solid rgba(63,185,80,.4); }
+  .badge.bad { background: rgba(248,81,73,.13); color: var(--bad); border: 1px solid rgba(248,81,73,.4); }
+  .badge.none { color: var(--muted); border: 1px solid var(--line); font-weight: 400; }
+  .bar { height: 8px; border-radius: 4px; background: #21262d; overflow: hidden; margin-top: 5px; }
+  .bar > div { height: 100%; background: var(--accent); }
+  main { position: relative; overflow: hidden; }
+  canvas { display: block; }
+  #hud { position: absolute; left: 18px; top: 14px; pointer-events: none; }
+  #hud .t { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  #hud .c { color: var(--muted); font-variant-numeric: tabular-nums; }
+  #legend { position: absolute; right: 18px; top: 16px; width: 18px; height: 180px; border-radius: 4px; }
+  #legend-l { position: absolute; right: 42px; top: 10px; height: 192px; display: flex; flex-direction: column;
+              justify-content: space-between; color: var(--muted); font-size: 12px; text-align: right; }
+  #controls { position: absolute; left: 18px; right: 18px; bottom: 16px; display: flex; gap: 12px;
+              align-items: center; background: rgba(22,27,34,.88); border: 1px solid var(--line);
+              border-radius: 10px; padding: 9px 12px; }
+  #controls button { background: #21262d; color: var(--text); border: 1px solid var(--line); border-radius: 7px;
+                     padding: 6px 12px; cursor: pointer; font-size: 13px; white-space: nowrap; }
+  #controls input[type=range] { flex: 1; accent-color: var(--accent); }
+  #controls label { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+         color: var(--muted); font-size: 15px; text-align: center; padding: 30px; }
+  .foot { margin-top: auto; color: var(--muted); font-size: 11.5px; }
+</style>
+<script type="importmap">
+  { "imports": { "three": "./vendor/three.module.min.js" } }
+</script>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <div>
+      <h1>2D heat diffusion on a 3-VM MPI cluster</h1>
+      <div class="sub">Explicit 5-point scheme · Open MPI over Tailscale · computed on the cluster, drawn here</div>
+    </div>
+    <div class="cases">
+      <button data-case="1">Case 1<br><small>four hot edges</small></button>
+      <button data-case="2">Case 2<br><small>hot top &amp; bottom</small></button>
+    </div>
+    <div class="desc" id="desc"></div>
+    <div class="grid">
+      <div class="card"><div class="k">Grid</div><div class="v" id="v-grid">–</div></div>
+      <div class="card"><div class="k">Processes</div><div class="v" id="v-p">–</div></div>
+      <div class="card"><div class="k">Decomposition</div><div class="v" id="v-dec">–</div></div>
+      <div class="card"><div class="k">Steps · r</div><div class="v" id="v-steps">–</div></div>
+      <div class="card wide hosts"><div class="k">Ranks per machine</div><div id="v-hosts">–</div></div>
+      <div class="card"><div class="k">Cluster time</div><div class="v" id="v-time">–</div></div>
+      <div class="card"><div class="k">1 process</div><div class="v" id="v-serial">–</div></div>
+      <div class="card wide"><div class="k">Time spent communicating</div>
+        <div class="v" id="v-comm">–</div><div class="bar"><div id="v-commbar" style="width:0"></div></div></div>
+    </div>
+    <div class="badge none" id="v-check">Bit-identical check: –</div>
+    <div class="foot">Drag to rotate · scroll to zoom · right-drag to pan.<br>
+      Height and colour = temperature u (0 cold, 1 hot).</div>
+  </aside>
+  <main id="view">
+    <div id="hud"><div class="t" id="hud-t">t = –</div><div class="c" id="hud-c"></div></div>
+    <canvas id="legend" width="18" height="180"></canvas>
+    <div id="legend-l"><span>1.0</span><span>0.5</span><span>0.0</span></div>
+    <div id="controls">
+      <button id="play">▶ Play</button>
+      <input type="range" id="slider" min="0" max="0" value="0">
+      <label><input type="checkbox" id="rotate"> rotate</label>
+      <button id="top">Top view</button>
+    </div>
+    <div id="msg">Loading results…</div>
+  </main>
+</div>
+<script type="module" src="viewer.js"></script>
+</body>
+</html>

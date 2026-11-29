@@ -1,0 +1,755 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{basicstyle=\ttfamily\footnotesize, columns=fullflexible, keepspaces=true,
+        frame=single, breaklines=true, showstringspaces=false}
+
+\newcommand{\task}[2]{\subsection*{Task #1\quad #2}\addcontentsline{toc}{subsection}{Task #1\quad #2}}
+\newcommand{\dx}{\Delta x}
+\newcommand{\dy}{\Delta y}
+\newcommand{\dt}{\Delta t}
+\newcommand{\Oh}{\mathcal{O}}
+
+\title{Numerical Methods for the Heat Equation\\[2pt]
+       \large Solutions to the Tasks of the background notes}
+\author{{[Team name]} \\ {[Member 1], [Member 2], [Member 3]}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\noindent All Tasks are solved except Task 6.5, which is marked optional. The numerical
+experiments of Tasks 3.2(c), 3.5 and 4.1 were run with the script
+\texttt{tasks\_numeric.py} (Appendix~A); Tasks 6.7 and 7.2 use our heat solver
+(\texttt{heat}, repository \texttt{heat-mpi}). Throughout, $f'''' $ denotes the fourth
+derivative.
+
+\tableofcontents
+
+%======================================================================
+\section{The physical model}
+%======================================================================
+
+\task{1.1}{Checking the mean-value formula}
+
+Write $c=\cos\varphi$, $s=\sin\varphi$ and expand $u$ about $(x,y)$ with $a=rc$, $b=rs$
+(Section 2.3); all derivatives are evaluated at $(x,y)$:
+\[
+u(x+rc,\,y+rs) = u + r\,(c\,u_x + s\,u_y)
+ + \frac{r^2}{2}\left(c^2u_{xx} + 2cs\,u_{xy} + s^2u_{yy}\right)
+ + \frac{r^3}{6}\,P_3(c,s) + \Oh(r^4),
+\]
+where $P_3$ is a cubic polynomial in $c$ and $s$ (terms $c^3, c^2s, cs^2, s^3$).
+Integrate over $\varphi\in[0,2\pi]$ and divide by $2\pi$, using
+$\int_0^{2\pi}c\,d\varphi=\int_0^{2\pi}s\,d\varphi=\int_0^{2\pi}cs\,d\varphi=0$ and
+$\int_0^{2\pi}c^2\,d\varphi=\int_0^{2\pi}s^2\,d\varphi=\pi$:
+\[
+\frac{1}{2\pi}\int_0^{2\pi}u(x+r\cos\varphi,\,y+r\sin\varphi)\,d\varphi
+ = u + \frac{1}{2\pi}\cdot\frac{r^2}{2}\left(\pi u_{xx}+\pi u_{yy}\right) + \Oh(r^4)
+ = u + \frac{r^2}{4}\,\nabla^2u + \Oh(r^4).
+\]
+The cubic terms vanish too: each of $c^3, c^2s, cs^2, s^3$ changes sign under
+$\varphi\mapsto\varphi+\pi$, so its integral over a full period is zero. That is why the
+remainder is $\Oh(r^4)$ and not $\Oh(r^3)$. \hfill$\square$
+
+\task{1.2}{Dimensional analysis}
+
+\begin{enumerate}[label=(\alph*)]
+\item $[\alpha]=\mathrm{m^2/s}$, $[t]=\mathrm{s}$, $[L]=\mathrm{m}$, so
+  $[\alpha t/L^2]=\dfrac{\mathrm{m^2/s}\cdot\mathrm{s}}{\mathrm{m^2}}=1$: the combination is dimensionless.
+\item Look for $\tau=\alpha^aL^b$ with units of seconds:
+  $\mathrm{m}^{2a+b}\,\mathrm{s}^{-a}=\mathrm{s}$ gives $a=-1$, $b=2$, so the unique combination is
+  \[\tau=\frac{L^2}{\alpha}.\]
+  The heat equation with its initial and boundary data contains only $\alpha$ and $L$ as
+  dimensional parameters (the temperatures can be scaled out). A time that characterises the
+  solution can therefore only be built from $\alpha$ and $L$, and the only such time is
+  $L^2/\alpha$, multiplied by a pure number that depends on the shape of the plate and on what
+  ``spread'' means (for example the time for the centre to reach half the edge temperature).
+
+  For $L=10\ \mathrm{cm}=0.1\ \mathrm{m}$:
+  \[
+  \tau_{\text{copper}}=\frac{0.01}{1.1\times10^{-4}}\approx 91\ \mathrm{s}\ (1.5\ \mathrm{min}),\qquad
+  \tau_{\text{steel}}=\frac{0.01}{1.3\times10^{-5}}\approx 770\ \mathrm{s}\ (13\ \mathrm{min}).
+  \]
+  This matches intuition: a copper plate evens out its temperature within a minute or two,
+  while a steel plate of the same size takes about eight times longer, the ratio of the two
+  diffusivities.
+\item With $\hat x=x/L$, $\hat y=y/L$, $\hat t=\alpha t/L^2$ the chain rule gives
+  \[
+  \frac{\partial u}{\partial t}=\frac{\alpha}{L^2}\,\frac{\partial u}{\partial\hat t},\qquad
+  \frac{\partial^2u}{\partial x^2}=\frac{1}{L^2}\,\frac{\partial^2u}{\partial\hat x^2},\qquad
+  \frac{\partial^2u}{\partial y^2}=\frac{1}{L^2}\,\frac{\partial^2u}{\partial\hat y^2}.
+  \]
+  Substituting into (1.1): $\dfrac{\alpha}{L^2}u_{\hat t}=\alpha\,\dfrac{1}{L^2}(u_{\hat x\hat x}+u_{\hat y\hat y})$,
+  that is $u_{\hat t}=u_{\hat x\hat x}+u_{\hat y\hat y}$. Neither $\alpha$ nor $L$ appears, so one
+  solver for $\alpha=1$ on the unit square covers every material and every plate size: a physical
+  time $t$ corresponds to $\hat t=\alpha t/L^2$.
+\end{enumerate}
+
+\task{1.3}{Fourier modes}
+
+Let $k_x=m\pi/L_x$, $k_y=n\pi/L_y$, $\lambda=\alpha(k_x^2+k_y^2)=\alpha\pi^2\left(\frac{m^2}{L_x^2}+\frac{n^2}{L_y^2}\right)$
+and $u_{mn}=\sin(k_xx)\sin(k_yy)\,e^{-\lambda t}$. Then
+\[
+\partial_t u_{mn}=-\lambda\,u_{mn},\qquad
+\partial_{xx}u_{mn}=-k_x^2\,u_{mn},\qquad
+\partial_{yy}u_{mn}=-k_y^2\,u_{mn},
+\]
+so $\alpha(\partial_{xx}+\partial_{yy})u_{mn}=-\alpha(k_x^2+k_y^2)u_{mn}=-\lambda u_{mn}=\partial_tu_{mn}$:
+$u_{mn}$ satisfies (1.1). On the edges, $\sin(k_x\cdot0)=\sin(k_xL_x)=\sin(m\pi)=0$ and likewise
+in $y$, so $u_{mn}=0$ on all four edges. Its initial condition is
+$u_{mn}(x,y,0)=\sin\!\left(\frac{m\pi x}{L_x}\right)\sin\!\left(\frac{n\pi y}{L_y}\right)$.
+
+%======================================================================
+\section{Mathematical toolbox}
+%======================================================================
+
+\task{2.1}{Expansions you will need}
+
+\begin{enumerate}[label=(\alph*)]
+\item $f(x+h)=f+hf'+\dfrac{h^2}{2}f''+\dfrac{h^3}{6}f'''+\dfrac{h^4}{24}f''''+\Oh(h^5)$.
+\item $f(x-h)=f-hf'+\dfrac{h^2}{2}f''-\dfrac{h^3}{6}f'''+\dfrac{h^4}{24}f''''+\Oh(h^5)$.
+  The odd-order terms change sign, because $(-h)^k=-h^k$ for odd $k$ and $(-h)^k=h^k$ for even $k$.
+\item $f(x+2h)=f+2hf'+2h^2f''+\dfrac{4h^3}{3}f'''+\dfrac{2h^4}{3}f''''+\Oh(h^5)$
+  (each term $\frac{(2h)^k}{k!}f^{(k)}$).
+\end{enumerate}
+All derivatives are evaluated at $x$.
+
+%======================================================================
+\section{Discretizing space: finite differences}
+%======================================================================
+
+\task{3.1}{The backward difference}
+
+By Taylor's theorem $f(x-h)=f(x)-hf'(x)+\frac{h^2}{2}f''(\xi)$ for some $\xi\in(x-h,x)$, so
+\[
+D_-f(x)=\frac{f(x)-f(x-h)}{h}=f'(x)-\frac{h}{2}f''(\xi).
+\]
+The truncation error is $-\frac{h}{2}f''(\xi)=\Oh(h)$: the backward difference is first-order
+accurate, like the forward difference, with the opposite sign of the leading error.
+
+\task{3.2}{A finite difference for $f''$}
+
+\begin{enumerate}[label=(\alph*)]
+\item Adding the expansions of $f(x+h)$ and $f(x-h)$ (Task 2.1) cancels the odd terms:
+  \[f(x+h)+f(x-h)=2f(x)+h^2f''(x)+\frac{h^4}{12}f''''(x)+\Oh(h^6).\]
+  Solving for $f''$:
+  \[
+  \boxed{\;D_2f(x)=\frac{f(x-h)-2f(x)+f(x+h)}{h^2}\;}
+  \]
+\item $D_2f(x)-f''(x)=\dfrac{h^2}{12}f''''(x)+\Oh(h^4)$. The leading error term is
+  $\frac{h^2}{12}f''''(x)$, so $D_2$ is \emph{second-order} accurate.
+\item For $f=\sin x$ at $x=1$ ($f''(1)=-\sin1$, $f''''=\sin x$):
+
+  \begin{center}
+  \begin{tabular}{rcccc}
+  \toprule
+  $h$ & $|D_2f-f''|$ & ratio & $p_{\text{obs}}=\log_2(\text{ratio})$ & predicted $\frac{h^2}{12}|f''''(1)|$\\
+  \midrule
+  0.1    & $7.010\times10^{-4}$ & --    & --    & $7.012\times10^{-4}$\\
+  0.05   & $1.753\times10^{-4}$ & 3.999 & 2.000 & $1.753\times10^{-4}$\\
+  0.025  & $4.383\times10^{-5}$ & 4.000 & 2.000 & $4.383\times10^{-5}$\\
+  0.0125 & $1.096\times10^{-5}$ & 4.000 & 2.000 & $1.096\times10^{-5}$\\
+  \bottomrule
+  \end{tabular}
+  \end{center}
+  Each halving of $h$ divides the error by 4, and the error agrees with the predicted leading
+  term to three or four digits: the formula is second order, as derived.
+\end{enumerate}
+
+\task{3.3}{Sanity checks on your formula}
+
+\begin{enumerate}[label=(\alph*)]
+\item $f=1$: $\frac{1-2+1}{h^2}=0$. \quad
+  $f=x$: $\frac{(x-h)-2x+(x+h)}{h^2}=0$. \quad
+  $f=x^2$: $\frac{(x-h)^2-2x^2+(x+h)^2}{h^2}=\frac{2h^2}{h^2}=2$.
+
+  These are the exact second derivatives. Any reasonable approximation must pass these tests:
+  writing $f$ as its Taylor series, $D_2f=c_0f+c_1hf'+c_2h^2f''+\dots$ divided by $h^2$, and for
+  $D_2f\to f''$ for \emph{every} smooth $f$ the coefficients of $f$ and $f'$ must vanish and that
+  of $f''$ must be one. Applying the formula to $1$, $x$, $x^2$ tests exactly these three
+  conditions.
+\item The coefficients are $1,-2,1$; their sum is $0$. This is the condition that a constant has
+  zero second derivative (the test with $f=1$): adding a constant to $f$ must not change $D_2f$.
+\item
+  \[
+  D_2f(x)=\frac{2}{h^2}\left(\frac{f(x-h)+f(x+h)}{2}-f(x)\right).
+  \]
+  $D_2f$ is proportional to how much the average of the two neighbours exceeds the value at
+  $x$: positive where the neighbours are on average higher (a valley, $f$ convex), negative at a
+  peak. This is the one-dimensional version of the interpretation of the Laplacian in Section 1.4.
+\end{enumerate}
+
+\task{3.4}{The discrete Laplacian}
+
+\begin{enumerate}[label=(\alph*)]
+\item $\dfrac{\partial^2u}{\partial x^2}(x_i,y_j)\approx\dfrac{u_{i+1,j}-2u_{i,j}+u_{i-1,j}}{\dx^2}$.
+\item $\dfrac{\partial^2u}{\partial y^2}(x_i,y_j)\approx\dfrac{u_{i,j+1}-2u_{i,j}+u_{i,j-1}}{\dy^2}$.
+\item
+  \[
+  \nabla_h^2u_{i,j}=\frac{u_{i+1,j}-2u_{i,j}+u_{i-1,j}}{\dx^2}+\frac{u_{i,j+1}-2u_{i,j}+u_{i,j-1}}{\dy^2},
+  \]
+  with truncation error (from Task 3.2(b) applied in each direction)
+  \[
+  \nabla_h^2u-\nabla^2u=\frac{\dx^2}{12}\,u_{xxxx}+\frac{\dy^2}{12}\,u_{yyyy}+\Oh(\dx^4+\dy^4)
+  =\Oh(\dx^2)+\Oh(\dy^2).
+  \]
+\item With $\dx=\dy=h$:
+  \[
+  \nabla_h^2u_{i,j}=\frac{u_{i+1,j}+u_{i-1,j}+u_{i,j+1}+u_{i,j-1}-4u_{i,j}}{h^2}.
+  \]
+\item The 5-point stencil (weights to be divided by $h^2$):
+
+  \begin{center}
+  \begin{tikzpicture}[scale=1.15]
+    \foreach \x in {0,1,2,3,4} \foreach \y in {0,1,2,3}
+      \fill[gray!45] (\x,\y) circle (1.6pt);
+    \draw[gray!40] (0,0) grid (4,3);
+    \draw[very thick,blue!70!black] (1,1.5)--(3,1.5) (2,0.5)--(2,2.5);
+    \foreach \p/\w in {{(2,1.5)}/$-4$,{(1,1.5)}/$1$,{(3,1.5)}/$1$,{(2,0.5)}/$1$,{(2,2.5)}/$1$}
+      \fill[blue!70!black] \p circle (3pt);
+    \node[above right] at (2,1.5) {$-4$};
+    \node[above left]  at (1,1.5) {$1$};
+    \node[above right] at (3,1.5) {$1$};
+    \node[below right] at (2,0.5) {$1$};
+    \node[above right] at (2,2.5) {$1$};
+    \node[below] at (2,-0.25) {\small $(i,j)$ in the centre; neighbours $(i\pm1,j)$, $(i,j\pm1)$};
+  \end{tikzpicture}
+  \end{center}
+  (The grid lines here are drawn through the nodes for clarity.)
+\item Rewrite (d) as
+  \[
+  \nabla_h^2u_{i,j}=\frac{4}{h^2}\left(\bar u_{i,j}-u_{i,j}\right),\qquad
+  \bar u_{i,j}=\tfrac14\left(u_{i+1,j}+u_{i-1,j}+u_{i,j+1}+u_{i,j-1}\right).
+  \]
+  The mean-value formula (1.2) with $r=h$ says $\text{(circle average)}-u\approx\frac{h^2}{4}\nabla^2u$,
+  i.e.\ $\nabla^2u\approx\frac{4}{h^2}(\text{circle average}-u)$. The discrete Laplacian is the same
+  statement with the circle average replaced by the average of the four grid neighbours, which
+  lie on the circle of radius $h$. Both say: the Laplacian measures how much the surroundings
+  exceed the value at the point.
+\end{enumerate}
+
+\task{3.5}{Where does round-off take over?}
+
+We repeated Task 3.2(c) for $h=10^{-1},\dots,10^{-10}$ (Appendix~A). Each value $f(x\pm h)$
+carries a rounding error of about $\varepsilon|f|$, $\varepsilon=2^{-52}\approx2.2\times10^{-16}$,
+and $D_2$ divides a combination of three such values by $h^2$. The total error is therefore
+roughly
+\[
+E(h)\approx\underbrace{\frac{h^2}{12}|f''''|}_{\text{truncation}}+\underbrace{\frac{4\varepsilon|f|}{h^2}}_{\text{round-off (bound)}},
+\]
+which is smallest at $h_{\text{opt}}=(48\varepsilon\,|f|/|f''''|)^{1/4}\approx3\times10^{-4}$ (here
+$|f|=|f''''|=\sin1$), where $E\approx10^{-8}$.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{loglogaxis}[width=0.78\textwidth, height=7cm, xlabel={$h$}, ylabel={$|D_2f(1)-f''(1)|$},
+  grid=both, grid style={gray!20}, legend pos=north west, legend style={font=\small},
+  x dir=reverse]
+\addplot+[mark=*, thick] coordinates {(1e-01,7.010e-04) (1e-02,7.012e-06) (1e-03,7.008e-08)
+  (1e-04,3.025e-09) (1e-05,7.580e-07) (1e-06,7.807e-05) (1e-07,8.804e-03) (1e-08,2.688e-01)
+  (1e-09,1.119e+02) (1e-10,8.415e-01)};
+\addlegendentry{measured error}
+\addplot+[mark=none, dashed, thick] coordinates {(1e-01,7.012e-04) (1e-02,7.012e-06)
+  (1e-03,7.087e-08) (1e-04,7.544e-08) (1e-05,7.474e-06) (1e-06,7.474e-04) (1e-07,7.474e-02)
+  (1e-08,7.474e+00) (1e-09,7.474e+02) (1e-10,7.474e+04)};
+\addlegendentry{model $\frac{h^2}{12}|f''''|+\frac{4\varepsilon|f|}{h^2}$}
+\end{loglogaxis}
+\end{tikzpicture}
+\end{center}
+
+The error falls with slope 2 down to $h=10^{-4}$, where it reaches its minimum of
+$3\times10^{-9}$, and then grows like $h^{-2}$: round-off takes over at $h\approx10^{-4}$, in
+agreement with $h_{\text{opt}}\approx3\times10^{-4}$. The model is an upper bound, since the
+rounding errors partly cancel, so the measured curve lies below it on the right. At
+$h=10^{-10}$ the computed $x\pm h$ and the values $f(x\pm h)$ round so that the numerator becomes
+exactly $0$; then $D_2f=0$ and the error equals $|f''(1)|=\sin1=0.84$. For a second derivative
+the optimum is $h\sim\varepsilon^{1/4}$, larger than the $\varepsilon^{1/2}$ of a first
+derivative, because round-off is divided by $h^2$ instead of $h$. The grids of the project
+($h\geq1/8192\approx1.2\times10^{-4}$, and errors $\gg10^{-8}$) are well away from this regime.
+
+%======================================================================
+\section{Discretizing time: methods for ODEs}
+%======================================================================
+
+\task{4.1}{Experiments with forward Euler}
+
+We solve $u'=-50u$, $u(0)=1$ on $[0,1]$ with $\dt=1/n$ (Appendix~A).
+
+\begin{enumerate}[label=(\alph*)]
+\item Forward Euler: $u^{k+1}=(1-50\dt)\,u^k$, so $u(1)\approx(1-50\dt)^n$.
+\item Theory (Section 4.3): stable iff $\lambda\dt\le2$, i.e.\ $\dt\le2/50=0.04$.
+
+  \begin{center}
+  \begin{tabular}{rccr}
+  \toprule
+  $n$ & $\dt$ & $g=1-50\dt$ & $u(1)$\\
+  \midrule
+  20 & 0.05000 & $-1.500$ & $3.3\times10^{3}$\\
+  23 & 0.04348 & $-1.174$ & $-40.0$\\
+  24 & 0.04167 & $-1.083$ & $6.83$\\
+  25 & 0.04000 & $-1.000$ & $-1.00$\\
+  26 & 0.03846 & $-0.923$ & $0.125$\\
+  30 & 0.03333 & $-0.667$ & $5.2\times10^{-6}$\\
+  \bottomrule
+  \end{tabular}
+  \end{center}
+  The largest step that does not blow up is $\dt=0.04$ ($n=25$), exactly the theoretical limit
+  $2/\lambda$. There $g=-1$: the solution neither grows nor decays but flips sign every step.
+  Any larger step gives $|g|>1$ and exponential growth with alternating sign; steps between
+  $1/\lambda=0.02$ and $0.04$ are stable but oscillate ($-1<g<0$).
+\item The exact value is $u(1)=e^{-50}=1.93\times10^{-22}$, so we measure the \emph{relative}
+  error at $t=1$, and also the maximum absolute error over $[0,1]$:
+
+  \begin{center}
+  \begin{tabular}{cccccc}
+  \toprule
+  $\dt$ & $u(1)$ & relative error at $t=1$ & $p_{\text{obs}}$ & $\max_k|u^k-e^{-50t_k}|$ & $p_{\text{obs}}$\\
+  \midrule
+  $1.000\times10^{-3}$ & $5.29\times10^{-23}$ & 0.726  & --    & $9.39\times10^{-3}$ & --\\
+  $5.000\times10^{-4}$ & $1.02\times10^{-22}$ & 0.470  & 0.63  & $4.65\times10^{-3}$ & 1.015\\
+  $2.500\times10^{-4}$ & $1.41\times10^{-22}$ & 0.270  & 0.80  & $2.31\times10^{-3}$ & 1.008\\
+  $1.250\times10^{-4}$ & $1.65\times10^{-22}$ & 0.145  & 0.90  & $1.15\times10^{-3}$ & 1.004\\
+  $6.250\times10^{-5}$ & $1.78\times10^{-22}$ & 0.0753 & 0.95  & $5.76\times10^{-4}$ & 1.002\\
+  $3.125\times10^{-5}$ & $1.85\times10^{-22}$ & 0.0383 & 0.97  & $2.88\times10^{-4}$ & 1.001\\
+  \bottomrule
+  \end{tabular}
+  \end{center}
+  Both errors halve when $\dt$ is halved: first-order convergence. The relative error at $t=1$
+  approaches order 1 only slowly, because $(1-\lambda\dt)^{1/\dt}=e^{-\lambda-\lambda^2\dt/2+\dots}$,
+  so the relative error is about $1-e^{-\lambda^2\dt/2}$, which is linear in $\dt$ only once
+  $\lambda^2\dt/2=1250\,\dt\ll1$.
+\item Backward Euler: $u^{k+1}=u^k/(1+50\dt)$, so $g=1/(1+50\dt)\in(0,1)$ for every $\dt>0$.
+  Even $\dt=1$ (one step) gives $u(1)=1/51$, and $\dt=0.05$ gives $1.3\times10^{-11}$; with
+  $\dt=0.04$ and $0.0417$, where forward Euler stalls or explodes, it gives $1.2\times10^{-12}$
+  and $1.8\times10^{-12}$. There is no step size at which backward Euler blows up: it is
+  unconditionally stable, and the solution always decays monotonically, like the exact one
+  (although with large steps it decays far too slowly to be accurate).
+\end{enumerate}
+
+%======================================================================
+\section{Putting space and time together}
+%======================================================================
+
+\task{5.1}{Warm-up: one dimension}
+
+\begin{enumerate}[label=(\alph*)]
+\item At an interior node, with Task 3.2: \quad
+  $\dfrac{du_i}{dt}=\alpha\,\dfrac{u_{i-1}-2u_i+u_{i+1}}{\dx^2}$, \quad $i=1,\dots,N-1$.
+\item Forward Euler: \quad
+  $u_i^{n+1}=u_i^n+\dfrac{\alpha\dt}{\dx^2}\left(u_{i-1}^n-2u_i^n+u_{i+1}^n\right)$.
+\item The combination is $r=\dfrac{\alpha\dt}{\dx^2}$. It is the dimensionless group
+  $\alpha t/L^2$ of Task 1.2 with the time $t$ replaced by the time step $\dt$ and the length
+  $L$ by the grid spacing $\dx$: it compares the step with the time heat needs to cross one cell.
+\end{enumerate}
+
+\task{5.2}{The 2D update rule}
+
+\begin{enumerate}[label=(\alph*)]
+\item With the discrete Laplacian of Task 3.4(c) and forward Euler:
+  \[
+  u_{i,j}^{n+1}=u_{i,j}^n
+   +r_x\left(u_{i+1,j}^n-2u_{i,j}^n+u_{i-1,j}^n\right)
+   +r_y\left(u_{i,j+1}^n-2u_{i,j}^n+u_{i,j-1}^n\right),
+  \]
+  with $r_x=\dfrac{\alpha\dt}{\dx^2}$ and $r_y=\dfrac{\alpha\dt}{\dy^2}$.
+\item For $\dx=\dy=h$, with $r=\dfrac{\alpha\dt}{h^2}$:
+  \[
+  \boxed{\;u_{i,j}^{n+1}=u_{i,j}^n+r\left(u_{i+1,j}^n+u_{i-1,j}^n+u_{i,j+1}^n+u_{i,j-1}^n-4u_{i,j}^n\right)\;}
+  \]
+\item The space-time stencil: the five values of the 5-point stencil at level $n$ determine one
+  value at level $n+1$.
+
+  \begin{center}
+  \begin{tikzpicture}[scale=1.0]
+    % level n: the 5-point cross drawn in perspective
+    \draw[gray!50] (-0.7,-1.3) -- (5.0,-1.3) -- (5.9,0.95) -- (0.2,0.95) -- cycle;
+    \node[left] at (-0.7,0) {level $n$};
+    \coordinate (C) at (2.6,0);   \coordinate (W) at (0.7,0);  \coordinate (E) at (4.5,0);
+    \coordinate (N) at (3.35,0.7); \coordinate (S) at (1.85,-0.7);
+    \draw[blue!60!black] (W)--(E) (S)--(N);
+    \foreach \p in {C,W,E,N,S} \fill[blue!70!black] (\p) circle (2.8pt);
+    \node[below right=1pt,font=\small] at (C) {$(i,j)$};
+    \node[below=3pt,font=\small] at (W) {$(i\!-\!1,j)$};
+    \node[below=3pt,font=\small] at (E) {$(i\!+\!1,j)$};
+    \node[right=3pt,font=\small] at (N) {$(i,j\!+\!1)$};
+    \node[below right=0pt,font=\small] at (S) {$(i,j\!-\!1)$};
+    % level n+1
+    \draw[gray!50] (-0.6,2.4) -- (5.0,2.4) -- (5.8,4.2) -- (0.2,4.2) -- cycle;
+    \node[left] at (-0.7,3.3) {level $n+1$};
+    \coordinate (T) at (2.6,3.3);
+    \fill[red!70!black] (T) circle (3pt);
+    \node[above=3pt,font=\small] at (T) {$u_{i,j}^{n+1}$};
+    \foreach \p in {C,W,E,N,S}
+      \draw[->,red!60!black,shorten >=4pt,shorten <=4pt] (\p) -- (T);
+  \end{tikzpicture}
+  \end{center}
+\item Per interior node and step: in the form
+  $u+r\,(u_E+u_W+u_N+u_S-4u)$, 3 additions for the four neighbours, 1 multiplication and
+  1 subtraction for $-4u$, 1 multiplication by $r$ and 1 addition: \textbf{7 floating-point
+  operations} (6 in the equivalent form $(1-4r)u+r(u_E+u_W+u_N+u_S)$ with $1-4r$ computed once).
+  It reads \textbf{5 values} of level $n$ and writes \textbf{1 value} of level $n+1$. When a sweep
+  goes row by row, the neighbours were mostly loaded for earlier nodes and are still in cache, so
+  from main memory it is about one read and one write of 8 bytes per node. About 7 operations for
+  16 or more bytes moved means the update is limited by memory bandwidth, not by arithmetic.
+\end{enumerate}
+
+\task{5.3}{Interpreting the update}
+
+From Task 5.2(b):
+\[
+u_{i,j}^{n+1}=(1-4r)\,u_{i,j}^n+r\left(u_{i+1,j}^n+u_{i-1,j}^n+u_{i,j+1}^n+u_{i,j-1}^n\right),
+\qquad w_0=1-4r,\quad w_{E,W,N,S}=r.
+\]
+\begin{enumerate}[label=(\alph*)]
+\item $w_0+4r=1-4r+4r=1$. If the plate is uniform, $u_{i,j}^n=c$ everywhere, then
+  $u_{i,j}^{n+1}=c\,(w_0+4r)=c$: a uniform temperature stays exactly uniform, as it must
+  (its Laplacian is zero, so nothing flows).
+\item Equivalently $u_{i,j}^{n+1}=u_{i,j}^n+4r\,(\bar u_{i,j}-u_{i,j}^n)$ with $\bar u$ the average of
+  the four neighbours. Each step moves the value at a node towards the average of its
+  neighbours, by the fraction $4r$ of the difference: a node warms if its surroundings are on
+  average warmer (positive Laplacian, Section 1.4) and cools if they are colder.
+\end{enumerate}
+
+\task{5.4}{Insulated edges in 2D}
+
+Let the left edge $x=0$ be insulated ($u_x=0$) and the other three edges Dirichlet.
+\begin{enumerate}[label=(\alph*)]
+\item The nodes on the left edge, $(0,j)$ for $1\le j\le N_y-1$, are no longer known and become
+  unknowns, updated like interior nodes. Ghost nodes are added at $i=-1$, i.e.\ at
+  $x_{-1}=-\dx$, for the same rows. The central difference
+  $(u_{1,j}-u_{-1,j})/(2\dx)=0$ gives $u_{-1,j}=u_{1,j}$, refreshed every step before the update.
+  The update at the edge then reads
+  \[
+  u_{0,j}^{n+1}=u_{0,j}^n+r_x\left(2u_{1,j}^n-2u_{0,j}^n\right)+r_y\left(u_{0,j+1}^n-2u_{0,j}^n+u_{0,j-1}^n\right).
+  \]
+\item \emph{Insulated edge meets a Dirichlet edge} (corners $(0,0)$ and $(0,N_y)$): the corner
+  node lies on the Dirichlet edge, so its value is prescribed and it is not updated. The node
+  next to it, $(0,1)$, simply reads that known value. (Strictly, the two conditions conflict at
+  the corner point; prescribing the Dirichlet value there is the usual choice.)
+
+  \emph{Two insulated edges meet} (say left and bottom both insulated): the corner $(0,0)$ is an
+  unknown. It uses two ghost nodes, $u_{-1,0}=u_{1,0}$ and $u_{0,-1}=u_{0,1}$, and its update is
+  $u_{0,0}^{n+1}=u_{0,0}^n+r_x(2u_{1,0}^n-2u_{0,0}^n)+r_y(2u_{0,1}^n-2u_{0,0}^n)$. The diagonal ghost
+  $(-1,-1)$ is not needed, because the 5-point stencil does not use diagonal neighbours.
+\item For a prescribed flux $u_x(0,t)=h(t)$ (here $h$ is the flux, not the grid spacing):
+  \[
+  \frac{u_1-u_{-1}}{2\dx}=h(t^n)\ \Longrightarrow\ u_{-1}=u_1-2\dx\,h(t^n),
+  \]
+  and in 1D the update at the wall becomes
+  $u_0^{n+1}=u_0^n+r\left(2u_1^n-2u_0^n-2\dx\,h(t^n)\right)$. The case $h=0$ recovers Example 5.2.
+\end{enumerate}
+
+\task{5.5}{Accuracy of your scheme}
+
+Write the scheme as
+\[
+\frac{u_{i,j}^{n+1}-u_{i,j}^n}{\dt}
+-\alpha\left(\frac{u_{i+1,j}^n-2u_{i,j}^n+u_{i-1,j}^n}{\dx^2}+\frac{u_{i,j+1}^n-2u_{i,j}^n+u_{i,j-1}^n}{\dy^2}\right)=0
+\]
+and substitute the exact solution. By Example 3.3 in time and Task 3.2 in space,
+\[
+\frac{u(t+\dt)-u(t)}{\dt}=u_t+\frac{\dt}{2}u_{tt}+\Oh(\dt^2),\qquad
+\frac{\delta_x^2u}{\dx^2}=u_{xx}+\frac{\dx^2}{12}u_{xxxx}+\Oh(\dx^4),
+\]
+and similarly in $y$. Since $u_t=\alpha(u_{xx}+u_{yy})$, the leading terms cancel and
+\[
+\tau_{i,j}^n=\frac{\dt}{2}u_{tt}-\frac{\alpha\dx^2}{12}u_{xxxx}-\frac{\alpha\dy^2}{12}u_{yyyy}+\dots
+=\Oh(\dt)+\Oh(\dx^2)+\Oh(\dy^2).
+\]
+So $p=1$ and $q=2$. The scheme is consistent: $\tau\to0$ as $\dt,\dx,\dy\to0$.
+
+%======================================================================
+\section{Stability and convergence}
+%======================================================================
+
+\task{6.1}{Verify the upwind computation}
+
+With $G=1-\nu+\nu e^{-i\theta}$ and $\bar G=1-\nu+\nu e^{i\theta}$:
+\[
+|G|^2=G\bar G=(1-\nu)^2+\nu(1-\nu)\left(e^{i\theta}+e^{-i\theta}\right)+\nu^2
+=(1-\nu)^2+2\nu(1-\nu)\cos\theta+\nu^2.
+\]
+Using $\cos\theta=1-2\sin^2(\theta/2)$:
+\[
+|G|^2=\underbrace{(1-\nu)^2+2\nu(1-\nu)+\nu^2}_{=((1-\nu)+\nu)^2=1}-4\nu(1-\nu)\sin^2\tfrac{\theta}{2}
+=1-4\nu(1-\nu)\sin^2\tfrac{\theta}{2}.\qquad\square
+\]
+
+\task{6.2}{Von Neumann analysis in 1D}
+
+\begin{enumerate}[label=(\alph*)]
+\item Substituting $u_j^n=G^ne^{ij\theta}$ into the scheme of Task 5.1(b) and dividing by
+  $G^ne^{ij\theta}$:
+  \[
+  G=1+r\left(e^{-i\theta}-2+e^{i\theta}\right)=1-4r\sin^2\tfrac{\theta}{2}
+  \]
+  by identity (2.1). $G$ is real.
+\item $G$ ranges from $1$ (at $\theta=0$, the constant mode, which is neither damped nor amplified)
+  down to $1-4r$ (at $\theta=\pm\pi$). For the stability question the dangerous mode is
+  $\theta=\pi$, where $G=1-4r$ is most negative and $|G|$ largest once $r>1/4$. It is the sawtooth
+  $u_j=(-1)^j$, alternating from node to node, the finest pattern the grid can hold.
+\item Since $G\le1$ always, stability requires $G(\pi)=1-4r\ge-1$, i.e.\ $r\le\frac12$:
+  \[
+  \dt\le\frac{\dx^2}{2\alpha}.
+  \]
+\end{enumerate}
+
+\task{6.3}{Von Neumann analysis in 2D}
+
+\begin{enumerate}[label=(\alph*)]
+\item Substituting $u_{j,k}^n=G^ne^{i(j\theta+k\varphi)}$ into Task 5.2(a):
+  \[
+  G(\theta,\varphi)=1+r_x\left(e^{i\theta}-2+e^{-i\theta}\right)+r_y\left(e^{i\varphi}-2+e^{-i\varphi}\right)
+  =1-4r_x\sin^2\tfrac{\theta}{2}-4r_y\sin^2\tfrac{\varphi}{2}.
+  \]
+\item $G$ is real and at most 1. It is smallest for $\theta=\varphi=\pi$, the checkerboard
+  $(-1)^{j+k}$: $G=1-4r_x-4r_y$. Stability requires $1-4r_x-4r_y\ge-1$:
+  \[
+  r_x+r_y\le\frac12\quad\Longleftrightarrow\quad
+  \dt\le\frac{1}{2\alpha\left(\frac{1}{\dx^2}+\frac{1}{\dy^2}\right)}.
+  \]
+\item For $\dx=\dy=h$, $r_x=r_y=r$:\quad $G_{\min}=1-8r\ge-1$, so
+  \[
+  \boxed{\;r=\frac{\alpha\dt}{h^2}\le\frac14\;}
+  \]
+  Our program refuses to run with $r>0.25$.
+\item The 2D bound ($r\le1/4$) is half the 1D bound ($r\le1/2$): with neighbours in two
+  directions, the checkerboard is driven twice as hard. In 3D, $G=1-4r(\sin^2\frac\theta2+\sin^2\frac\varphi2+\sin^2\frac\psi2)$,
+  the worst case gives $1-12r\ge-1$, so $r\le1/6$; in $d$ dimensions $r\le1/(2d)$.
+\end{enumerate}
+
+\task{6.4}{Positivity of the weights}
+
+From Task 5.3 the weights are $w_0=1-4r$ and $r$ (four times). The neighbour weights are
+non-negative for $r\ge0$, and $w_0\ge0$ iff $r\le\frac14$. This is the same condition as
+Task 6.3 (with $\dx\ne\dy$: $w_0=1-2r_x-2r_y\ge0$, again the same as 6.3(b)). With non-negative
+weights summing to 1, the new value is a weighted average of old values, so no new maxima or
+minima appear (the discrete maximum principle).
+
+If $r>\frac14$, then $w_0<0$: the old value at a node enters its new value with a
+\emph{negative} sign. Physically, a node hotter than its neighbours gives away more heat than the
+difference warrants and ends up \emph{colder} than them. For example, a single node at $u=1$
+among neighbours at 0 becomes $1-4r<0$, colder than anything in the initial data. The overshoot
+reverses sign every step and grows: the checkerboard of Task 6.7.
+
+\task{6.5}{Eigenvalues of the discrete second derivative}
+
+Optional; not attempted.
+
+\task{6.6}{Counting the work}
+
+With $\alpha=1$, $h=1/N$ and the largest stable step $\dt=h^2/4=1/(4N^2)$ (Task 6.3):
+\begin{enumerate}[label=(\alph*)]
+\item Grid points: $(N+1)^2$, of which $(N-1)^2\approx N^2$ are interior (updated). Time steps to
+  reach $T=0.1$: $T/\dt=0.1\cdot4N^2=0.4N^2$.
+\item With 7 operations per interior node and step (Task 5.2(d)):
+  \[
+  W\approx7\cdot N^2\cdot0.4N^2=2.8\,N^4\ \text{floating-point operations}.
+  \]
+\item $W\propto N^4$: doubling $N$ multiplies the run time by $2^4=16$ (4 times as many nodes, and
+  4 times as many steps because $\dt\propto h^2$).
+\item At $10^9$ useful operations per second:
+  \begin{center}
+  \begin{tabular}{rccc}
+  \toprule
+  $N$ & steps & operations & time\\
+  \midrule
+  1000 & $4\times10^5$ & $2.8\times10^{12}$ & $2.8\times10^3$ s $\approx$ 47 min\\
+  4000 & $6.4\times10^6$ & $7.2\times10^{14}$ & $7.2\times10^5$ s $\approx$ 8.3 days\\
+  \bottomrule
+  \end{tabular}
+  \end{center}
+  For comparison, our solver measured about 0.5 ns per node and step on one core of the
+  ARM VM (project report, Section 4.2), i.e.\ about $1.4\times10^{10}$ operations per second, which
+  would give about 3.3 min and 14 hours. The $N^4$ growth is the main reason this problem is worth
+  parallelizing.
+\end{enumerate}
+
+\task{6.7}{Breaking it on purpose}
+
+We ran case 2 (top and bottom edges at $u=1$, sides at 0, cold start) with $N=64$ and
+$r=0.2625$, 5\% above the bound $r=1/4$, for 200 steps (option \texttt{--force}, since the
+program otherwise refuses):
+
+\begin{center}
+\IfFileExists{unstable.png}{\includegraphics[width=0.55\textwidth]{unstable.png}}
+{\fbox{\parbox{0.55\textwidth}{\centering\vspace{2cm}Place \texttt{results/unstable.png} from the repository here.\vspace{2cm}}}}
+\end{center}
+
+The true solution stays between 0 and 1, but the computed one reaches $\pm152$ after 200 steps.
+The instability first appears near the \textbf{four corners}, where the hot top and bottom edges
+meet the cold sides: the jump in the data there has the most fine-scale (high-wavenumber)
+content to start from. It has the \textbf{checkerboard pattern} $(-1)^{i+j}$, alternating from
+node to node in both directions and changing sign every step. This is exactly the worst mode of
+Task 6.3, $\theta=\varphi=\pi$, whose amplification factor $G=1-8r=1-8\cdot0.2625=-1.1$ is the only
+one with $|G|>1$: it grows by 10\% per step, so a round-off-sized component becomes visible
+after a few hundred steps.
+
+%======================================================================
+\section{Verification}
+%======================================================================
+
+\task{7.1}{Predicting the order}
+
+From Task 5.5, $\tau=\Oh(\dt)+\Oh(h^2)$. With $r$ fixed, $\dt=rh^2/\alpha$, so
+$\tau=\Oh(h^2)+\Oh(h^2)=\Oh(h^2)$. Since the scheme is stable for $r\le1/4$, the Lax equivalence
+theorem gives convergence with the same order: we predict \textbf{second-order convergence in $h$}
+(the error drops by a factor 4 each time $h$ is halved).
+
+\task{7.2}{Convergence study}
+
+Test V to $T=0.05$ with $r=0.2$ fixed; $T/\dt=N^2/4$ is then an integer for every even $N$
+(run with our solver, \texttt{scripts/convergence.py}).
+
+\begin{center}
+\begin{tabular}{rcrccc}
+\toprule
+$N$ & $h$ & steps & $\|e\|_\infty$ & $\|e\|_{2,h}$ & $p_{\text{obs}}$ (from $\|e\|_{2,h}$)\\
+\midrule
+16  & 0.0625     & 64     & $1.663\times10^{-3}$ & $8.317\times10^{-4}$ & --\\
+32  & 0.03125    & 256    & $4.142\times10^{-4}$ & $2.071\times10^{-4}$ & 2.006\\
+64  & 0.015625   & 1024   & $1.034\times10^{-4}$ & $5.172\times10^{-5}$ & 2.001\\
+128 & 0.0078125  & 4096   & $2.585\times10^{-5}$ & $1.293\times10^{-5}$ & 2.000\\
+256 & 0.00390625 & 16384  & $6.463\times10^{-6}$ & $3.232\times10^{-6}$ & 2.000\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{loglogaxis}[width=0.7\textwidth, height=6.5cm, xlabel={$h$}, ylabel={error at $T=0.05$},
+  grid=both, grid style={gray!20}, legend pos=south east, legend style={font=\small},
+  xtick={0.00390625,0.0078125,0.015625,0.03125,0.0625},
+  xticklabels={$\frac{1}{256}$,$\frac{1}{128}$,$\frac{1}{64}$,$\frac{1}{32}$,$\frac{1}{16}$},
+  minor xtick={}]
+\addplot+[mark=*, thick] coordinates {(0.0625,8.316853e-4) (0.03125,2.070912e-4)
+  (0.015625,5.172124e-5) (0.0078125,1.292709e-5) (0.00390625,3.231572e-6)};
+\addlegendentry{$\|e\|_{2,h}$}
+\addplot+[mark=square*, thick] coordinates {(0.0625,1.663371e-3) (0.03125,4.141824e-4)
+  (0.015625,1.034425e-4) (0.0078125,2.585419e-5) (0.00390625,6.463145e-6)};
+\addlegendentry{$\|e\|_\infty$}
+\addplot[black, dashed, thick] coordinates {(0.0625,3.0e-4) (0.00390625,1.171875e-6)};
+\addlegendentry{slope 2}
+\end{loglogaxis}
+\end{tikzpicture}
+\end{center}
+
+The observed order tends to 2 in both norms, in agreement with Task 7.1. On the log--log plot the
+errors lie on a line of slope 2. Our ARM64 and x86-64 builds print identical errors to all
+printed digits.
+
+%======================================================================
+\section{From scheme to program}
+%======================================================================
+
+\task{8.1}{Why not update in place?}
+
+\begin{enumerate}[label=(\alph*)]
+\item Sweeping row by row ($j$ outer, $i$ increasing inner), when node $(i,j)$ is updated its
+  west neighbour $(i-1,j)$ and its south neighbour $(i,j-1)$ have already been overwritten and hold
+  level-$(n+1)$ values; east and north still hold level $n$.
+\item No. The update then mixes levels $n$ and $n+1$, which is a different scheme (a
+  Gauss--Seidel-type sweep), not the forward-Euler scheme of Task 5.2. Its result depends on the
+  order in which the nodes are visited: sweeping in another order gives different numbers.
+\item Once the grid is split among processes, they update their parts at the same time, and in no
+  defined order with respect to each other. With in-place updates, the ghost values a process
+  receives could be old or new depending on timing, and the result would depend on the number of
+  processes and even on the run. With two arrays, every new value depends only on level $n$, so
+  the order does not matter: the parallel program performs exactly the same arithmetic as the
+  serial one and can reproduce it bit for bit, which our project relies on for testing.
+\end{enumerate}
+
+\task{8.2}{Surface-to-volume}
+
+Let $t_s$ be the latency and $t_w$ the time per number (Section 8.4), and $t_c$ the time to update
+one node.
+\begin{enumerate}[label=(\alph*)]
+\item \emph{Strips}: each process owns $N/P$ rows of length $N$. An interior process sends its
+  top and bottom rows and receives the two ghost rows: \textbf{2 messages of $N$ numbers sent and
+  2 received}, i.e.\ $2N$ numbers each way per step. (The two edge strips have one neighbour.)
+\item \emph{Blocks}: on a $\sqrt P\times\sqrt P$ grid each block is $N/\sqrt P\times N/\sqrt P$. An
+  interior block exchanges one side with each of 4 neighbours: \textbf{4 messages of $N/\sqrt P$
+  numbers sent and 4 received}, i.e.\ $4N/\sqrt P$ numbers each way.
+\item With $t_{\text{msg}}=t_s+m\,t_w$ (sends and receives of one exchange overlap):
+  \[
+  T_{\text{strips}}=2\left(t_s+N\,t_w\right),\qquad
+  T_{\text{blocks}}=4\left(t_s+\frac{N}{\sqrt P}\,t_w\right).
+  \]
+  When $t_s$ is small, the volume decides: blocks send $4N/\sqrt P<2N$ numbers when $P>4$, so
+  \textbf{blocks are better for $P>4$} (for $P=4$ the volumes are equal). When $t_s$ is very large,
+  the number of messages decides: \textbf{strips are better} (2 latencies instead of 4). Blocks win
+  when $2t_s<2N\,t_w\,(1-2/\sqrt P)$, i.e.\ for $N>t_s/\left(t_w(1-2/\sqrt P)\right)$.
+\item For strips, the computation per step is $(N/P)\cdot N\cdot t_c$, so
+  \[
+  R=\frac{T_{\text{comm}}}{T_{\text{comp}}}=\frac{2(t_s+N\,t_w)}{N^2t_c/P}
+  =\frac{2P\,t_s}{N^2t_c}+\frac{2P\,t_w}{N\,t_c}.
+  \]
+  With $P$ fixed and $N$ growing, the latency term falls like $1/N^2$ and the bandwidth term like
+  $1/N$: computation grows like the area of a strip, communication like its edge. Parallelism over
+  a slow network (large $t_s$ and $t_w$) therefore pays off only for large grids. With our measured
+  values (project report: $t_s=3.3$ ms and $t_w=0.37\ \mu$s per number on the slowest link,
+  $t_c\approx0.5$ ns) and $P=2$: $R\approx7.7$ for $N=2048$ and $R\approx0.76$ for $N=8192$; $R=1$
+  at $N\approx6800$. Indeed, in our measurements spreading across machines started to pay off only
+  at $N=8192$.
+\end{enumerate}
+
+%======================================================================
+\appendix
+\section{Program for Tasks 3.2(c), 3.5 and 4.1}
+%======================================================================
+
+The tables and the plot of Tasks 3.2(c), 3.5 and 4.1 were produced with this script
+(\texttt{python3 tasks\_numeric.py}, double precision).
+
+\begin{lstlisting}[language=Python]
+import math
+
+f, x = math.sin, 1.0
+exact2 = -math.sin(1.0)                       # f''(1) for f = sin
+
+def d2(h):
+    return (f(x - h) - 2.0 * f(x) + f(x + h)) / (h * h)
+
+# Task 3.2(c): h = 0.1, 0.05, 0.025, 0.0125
+prev = None
+for h in (0.1, 0.05, 0.025, 0.0125):
+    e = abs(d2(h) - exact2)
+    ratio = None if prev is None else prev / e
+    print(h, e, ratio, None if ratio is None else math.log2(ratio))
+    prev = e
+
+# Task 3.5: h = 1e-1 ... 1e-10
+for k in range(1, 11):
+    h = 10.0 ** -k
+    print(h, abs(d2(h) - exact2))
+
+# Task 4.1: u' = -50 u, u(0) = 1 on [0, 1], dt = 1/n
+lam = 50.0
+for n in (20, 23, 24, 25, 26, 30):                # (b) forward Euler, stability
+    dt = 1.0 / n
+    print(n, dt, (1.0 - lam * dt) ** n)
+for n in (1000, 2000, 4000, 8000, 16000, 32000):  # (c) forward Euler, order
+    dt, u, err = 1.0 / n, 1.0, 0.0
+    for k in range(1, n + 1):
+        u *= 1.0 - lam * dt
+        err = max(err, abs(u - math.exp(-lam * k * dt)))
+    rel = abs(u - math.exp(-lam)) / math.exp(-lam)
+    print(dt, u, rel, err)
+for n in (1, 2, 5, 10, 20, 24, 25, 100):          # (d) backward Euler
+    dt = 1.0 / n
+    print(n, dt, (1.0 / (1.0 + lam * dt)) ** n)
+\end{lstlisting}
+
+\end{document}

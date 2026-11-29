@@ -20,6 +20,7 @@ void usage()
         "usage: heat --case {1|2|V} --N <intervals> --r <alpha*dt/h^2>\n"
         "            (--T <final time> | --steps <count>)\n"
         "            [--out <file>] [--decomp serial|strips|blocks] [--force]\n"
+        "            [--snap <file> --frames <F>]\n"
         "\n"
         "  --case    1: four hot edges, 2: hot top and bottom, V: verification test\n"
         "  --N       number of intervals per direction (grid of (N+1)x(N+1) nodes)\n"
@@ -28,7 +29,10 @@ void usage()
         "  --steps   fixed number of time steps (dt = r*h^2)\n"
         "  --out     write the final field: raw little-endian doubles, row-major\n"
         "  --decomp  serial (default), strips or blocks\n"
-        "  --force   run even if r is unstable (only for the Task 6.7 experiment)\n");
+        "  --force   run even if r is unstable (only for the Task 6.7 experiment)\n"
+        "  --snap    live demo: write F+1 snapshots of the field to <file> (not timed),\n"
+        "            plus a description in <file>.json\n"
+        "  --frames  number of snapshot intervals F (with --snap)\n");
 }
 
 bool to_long(const char* s, long& v)
@@ -75,6 +79,12 @@ bool parse(int argc, char** argv, Params& p, std::string& err)
             if (!to_long(v, p.steps) || p.steps < 0) { err = "--steps must be an integer >= 0"; return false; }
         } else if (a == "--out") {
             p.out = v;
+        } else if (a == "--snap") {
+            p.snap = v;
+        } else if (a == "--frames") {
+            long f;
+            if (!to_long(v, f) || f < 1 || f > 10000) { err = "--frames must be an integer from 1 to 10000"; return false; }
+            p.frames = static_cast<int>(f);
         } else if (a == "--decomp") {
             p.decomp = v;
             if (p.decomp != "serial" && p.decomp != "strips" && p.decomp != "blocks") {
@@ -86,6 +96,7 @@ bool parse(int argc, char** argv, Params& p, std::string& err)
     }
 
     if ((p.T > 0.0) == (p.steps >= 0)) { err = "give exactly one of --T and --steps"; return false; }
+    if (p.snap.empty() != (p.frames == 0)) { err = "--snap and --frames go together"; return false; }
 
     // Stability check (Task 6.3): the explicit 2D scheme is stable only for r <= 1/4.
     if (p.r > R_MAX && !p.force) {
@@ -213,10 +224,25 @@ int main(int argc, char** argv)
     // so timing runs on large grids do not gather (N+1)^2 values on rank 0.
     const bool need_field = !p.out.empty() || p.test_case == 'V';
     std::vector<double> u;
+    Snapshots snap;                         // live demo only; frames = 0 means none
+    snap.frames = p.frames;
+    snap.steps = p.steps;
+    int snap_ok = 1;
+    if (p.frames > 0 && rank == 0) {
+        snap.file = std::fopen(p.snap.c_str(), "wb");
+        if (!snap.file) snap_ok = 0;
+    }
+    MPI_Bcast(&snap_ok, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    if (!snap_ok) {
+        if (rank == 0) std::fprintf(stderr, "heat: error: could not open %s\n", p.snap.c_str());
+        MPI_Finalize();
+        return 1;
+    }
     Timing tm;
-    if (p.decomp == "serial")      tm = run_serial(p, u);
-    else if (p.decomp == "strips") tm = run_strips(p, u, need_field);
-    else                           tm = run_blocks(p, u, need_field);
+    if (p.decomp == "serial")      tm = run_serial(p, u, snap);
+    else if (p.decomp == "strips") tm = run_strips(p, u, need_field, snap);
+    else                           tm = run_blocks(p, u, need_field, snap);
+    if (snap.file) std::fclose(snap.file);
     const double t_final = static_cast<double>(p.steps) * p.dt;
 
     // after the timed loop, so it does not affect the times
@@ -256,6 +282,24 @@ int main(int argc, char** argv)
         std::printf(" err_inf=%.6e err_l2=%.6e", e_inf, e_l2);
     }
     std::printf("\n");
+
+    // live demo: describe the snapshot file for the web viewer
+    if (p.frames > 0) {
+        const std::string meta = p.snap + ".json";
+        std::FILE* f = std::fopen(meta.c_str(), "w");
+        if (f) {
+            std::fprintf(f, "{\"case\": \"%c\", \"N\": %d, \"frames\": %d, \"steps\": %ld, "
+                            "\"r\": %.6g, \"dt\": %.6e, \"T\": %.6g, \"decomp\": \"%s\", \"P\": %d, "
+                            "\"Py\": %d, \"Px\": %d, \"hosts\": \"%s\", \"t_total\": %.6f, "
+                            "\"t_comp\": %.6f, \"t_comm\": %.6f}\n",
+                         p.test_case, p.N, p.frames, p.steps, p.r_eff, p.dt, t_final, p.decomp.c_str(),
+                         size, Py, Px, hosts.c_str(), tm.total, tm.comp, tm.comm);
+            std::fclose(f);
+        } else {
+            std::fprintf(stderr, "heat: error: could not write %s\n", meta.c_str());
+            status = 1;
+        }
+    }
 
     MPI_Finalize();
     return status;

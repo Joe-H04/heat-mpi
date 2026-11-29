@@ -42,6 +42,7 @@ mpirun --hostfile ~/hosts -np 8 \
 | `--out` | output file for the final field (optional) | `--out u.bin` |
 | `--decomp` | `serial` (default), `strips`, `blocks` | `--decomp blocks` |
 | `--force` | run even with an unstable r (only for the Task 6.7 experiment) | |
+| `--snap`, `--frames` | live demo: write F+1 snapshots of the field to a file (not timed), plus `<file>.json` | `--snap s.snap --frames 60` |
 
 Exactly one of `--T` and `--steps` must be given.
 
@@ -138,3 +139,27 @@ python3 scripts/perf_analyze.py             # tables, model and plots in results
 - The model (Task 8.2): time per step = (nodes of the largest block) × (time per
   node of the slowest VM taking part, from the baseline) + Σ over messages
   (t_s + 8·m·t_w) with t_s, t_w of the slowest link taking part (ping-pong).
+
+## Live demo
+
+On heat-mac, as `mpi`, from `~/heat` (heat-mac first in `~/hosts`, `heat` rebuilt on every VM):
+
+```bash
+scripts/demo.sh                                   # cases 1 and 2, N = 128, T = 0.1, P = 8, strips, map-by node
+scripts/demo.sh --N 256 --P 6 --decomp blocks --map slot
+```
+
+For each case the script runs the solver on the cluster with snapshots, runs it again on
+one process and checks with `cmp` that the final fields are bit-identical, and draws the
+plate in the terminal (`scripts/show_field.py`). It then serves `demo/` on port 8000:
+open the printed `http://192.168.x.x:8000/` address on the Mac to see the 3D view
+(`demo/index.html`, WebGL with three.js bundled in `demo/vendor/`, no internet needed).
+The browser only draws the snapshot files; all computation happens on the cluster.
+
+## Other files
+
+| File | Contents |
+|---|---|
+| `membw.cpp` | memory bandwidth of a VM (STREAM-style copy and triad): `g++ -O2 -fopenmp -o membw membw.cpp && ./membw` |
+| `scripts/tasks_numeric.py` | numerical experiments of background-notes Tasks 3.2(c), 3.5 and 4.1 |
+| `docs/background_solutions.tex`, `.pdf` | solutions to the background-notes Tasks |

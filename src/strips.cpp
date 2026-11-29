@@ -29,7 +29,7 @@ void strip_rows(int N, int P, int rank, int& first_row, int& row_count)
     first_row = 1 + rank * base + std::min(rank, extra);
 }
 
-Timing run_strips(const Params& p, std::vector<double>& u, bool gather)
+Timing run_strips(const Params& p, std::vector<double>& u, bool gather, Snapshots& snap)
 {
     int rank = 0, P = 1;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -60,11 +60,48 @@ Timing run_strips(const Params& p, std::vector<double>& u, bool gather)
     }
     std::vector<double> u_new = u_old;
 
+    // Rank 0 assembles the full field (collective): each rank's owned rows go
+    // straight to their place in the (N+1)x(N+1) array; rows 0 and N are the boundary.
+    auto assemble = [&](std::vector<double>& full) {
+        std::vector<int> counts, displs;
+        if (rank == 0) {
+            counts.resize(P);
+            displs.resize(P);
+            for (int q = 0; q < P; ++q) {
+                int jq = 0, nq = 0;
+                strip_rows(N, P, q, jq, nq);
+                counts[q] = nq * nx;
+                displs[q] = jq * nx;
+            }
+            full.assign(static_cast<std::size_t>(nx) * nx, 0.0);
+            for (int i = 0; i <= N; ++i) {
+                full[idx(i, 0, nx)] = boundary_value(p.test_case, i, 0, N);
+                full[idx(i, N, nx)] = boundary_value(p.test_case, i, N, N);
+            }
+        }
+        MPI_Gatherv(&u_old[idx(0, 1, nx)], nloc * nx, MPI_DOUBLE,
+                    rank == 0 ? full.data() : nullptr, counts.data(), displs.data(), MPI_DOUBLE,
+                    0, MPI_COMM_WORLD);
+    };
+
+    // write the snapshots due after n steps (live demo only; not timed)
+    std::vector<double> frame;
+    auto take_snapshots = [&](long n) {
+        while (snap.due(n)) {
+            const double ts = MPI_Wtime();
+            assemble(frame);
+            if (rank == 0) std::fwrite(frame.data(), sizeof(double), frame.size(), snap.file);
+            snap.seconds += MPI_Wtime() - ts;
+            ++snap.next;
+        }
+    };
+
     double t_comp = 0.0, t_comm = 0.0;
     MPI_Barrier(MPI_COMM_WORLD);
     const double t_start = MPI_Wtime();
 
     for (long s = 0; s < p.steps; ++s) {
+        take_snapshots(s);
         const double t0 = MPI_Wtime();
 
         // Halo exchange, as two shifts so that all ranks exchange at the same time:
@@ -95,36 +132,16 @@ Timing run_strips(const Params& p, std::vector<double>& u, bool gather)
         t_comm += t1 - t0;
         t_comp += t2 - t1;
     }
-    const double t_total = MPI_Wtime() - t_start;
+    take_snapshots(p.steps);
+    const double t_total = MPI_Wtime() - t_start - snap.seconds;
 
     // Report the maximum over ranks of each time
     const double mine[3] = {t_total, t_comp, t_comm};
     double worst[3] = {0.0, 0.0, 0.0};
     MPI_Reduce(mine, worst, 3, MPI_DOUBLE, MPI_MAX, 0, MPI_COMM_WORLD);
 
-    // Rank 0 assembles the full field: each rank's owned rows go straight to
-    // their place in the (N+1)x(N+1) array; rows 0 and N are the boundary.
-    if (gather) {
-        std::vector<int> counts, displs;
-        if (rank == 0) {
-            counts.resize(P);
-            displs.resize(P);
-            for (int q = 0; q < P; ++q) {
-                int jq = 0, nq = 0;
-                strip_rows(N, P, q, jq, nq);
-                counts[q] = nq * nx;
-                displs[q] = jq * nx;
-            }
-            u.assign(static_cast<std::size_t>(nx) * nx, 0.0);
-            for (int i = 0; i <= N; ++i) {
-                u[idx(i, 0, nx)] = boundary_value(p.test_case, i, 0, N);
-                u[idx(i, N, nx)] = boundary_value(p.test_case, i, N, N);
-            }
-        }
-        MPI_Gatherv(&u_old[idx(0, 1, nx)], nloc * nx, MPI_DOUBLE,
-                    rank == 0 ? u.data() : nullptr, counts.data(), displs.data(), MPI_DOUBLE,
-                    0, MPI_COMM_WORLD);
-    }
+    // Rank 0 assembles the final field
+    if (gather) assemble(u);
 
     Timing t;
     t.total = worst[0];
