@@ -40,6 +40,14 @@ rm -f "$DATA"/case*.snap "$DATA"/case*.json "$DATA"/case*.bin "$DATA"/runs.json
 
 now() { date +%s.%N; }
 
+# Which machine each rank runs on: one tiny run of `hostname` with exactly the same
+# mpirun options as the solver (same hostfile, --map-by and -np, so the same placement).
+# Only for the viewer's labels; the solver itself is not changed.
+# shellcheck disable=SC2086,SC2016
+PLACEMENT=$(mpirun --hostfile "$HOSTFILE" --map-by "$MAP" -np "$P" $MCA \
+              bash -c 'echo "$OMPI_COMM_WORLD_RANK $(hostname)"' 2>/dev/null | sort -n | awk '{print $2}' | paste -sd, -)
+echo "ranks -> machines: ${PLACEMENT:-(not available)}"
+
 for c in $CASES; do
   echo
   echo "================ Case $c   N=$N  T=$T  P=$P  --decomp $DECOMP  --map-by $MAP ================"
@@ -65,10 +73,13 @@ for c in $CASES; do
   fi
 
   # add the check and the 1-process time to the description the viewer reads
-  python3 - "$DATA/case$c.snap.json" "$DATA/case$c.serial.txt" "$identical" << 'PY'
+  python3 - "$DATA/case$c.snap.json" "$DATA/case$c.serial.txt" "$identical" "$PLACEMENT" << 'PY'
 import json, sys
 meta_path, serial_txt, identical = sys.argv[1], sys.argv[2], sys.argv[3] == "true"
 meta = json.load(open(meta_path))
+placement = [h for h in sys.argv[4].split(",") if h]
+if len(placement) == meta["P"]:
+    meta["rank_hosts"] = placement          # machine of rank 0, 1, ..., P-1
 line = [l for l in open(serial_txt) if l.startswith("decomp=")][-1]
 kv = dict(t.split("=", 1) for t in line.split() if "=" in t)
 meta["identical"] = identical

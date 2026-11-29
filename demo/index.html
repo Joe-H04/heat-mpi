@@ -31,6 +31,7 @@
   .card.wide { grid-column: 1 / -1; }
   .hosts span { display: inline-block; margin: 2px 4px 0 0; padding: 1px 7px; border-radius: 10px;
                 background: #21262d; font-size: 12px; }
+  .hosts i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
   .badge { border-radius: 8px; padding: 9px 11px; font-weight: 600; font-size: 13.5px; }
   .badge.ok { background: rgba(63,185,80,.13); color: var(--ok); border: 1px solid rgba(63,185,80,.4); }
   .badge.bad { background: rgba(248,81,73,.13); color: var(--bad); border: 1px solid rgba(248,81,73,.4); }
@@ -85,7 +86,7 @@
     </div>
     <div class="badge none" id="v-check">Bit-identical check: –</div>
     <div class="foot">Colour = temperature u (0 cold, 1 hot); one square per grid node.<br>
-      Hover the plate to read u. The dashed lines show which process computed which part.</div>
+      Hover the plate to read u. Dashed lines and coloured frames show which process, on which machine, computed which part.</div>
   </aside>
   <main id="view">
     <canvas id="plot"></canvas>
@@ -101,6 +102,6 @@
     <div id="msg">Loading results…</div>
   </main>
 </div>
-<script src="viewer.js?v=2d"></script>
+<script src="viewer.js?v=2f"></script>
 </body>
 </html>
