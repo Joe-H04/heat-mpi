@@ -559,3 +559,24 @@ how to push the changes
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 21:46 (UTC+2): more information in the demo?
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+should we show more info and data in the demo? like what machine worked on what
+```
+
+### Response (full)
+
+> Yes, two additions are worth it, nothing more: (1) colour each process's part of the plate by the machine it ran on (label "rank 3 · heat-win1", legend with the 3 VMs), which needs the exact rank-to-machine list written into the run's JSON (small change in main.cpp); (2) a small bar per rank showing compute vs communication time, which shows that everyone waits for heat-win1 (needs the per-rank times gathered, small change in main/strips/blocks). Both need a rebuild on the 3 VMs and a new demo run tonight. Asked which to do before changing anything.
+
+### Files created or modified
+
+None (answer only).
