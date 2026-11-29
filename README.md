@@ -1,165 +1,273 @@
 # heat-mpi — Parallel 2D heat diffusion with MPI over Tailscale
 
-Explicit finite-difference solver for u_t = u_xx + u_yy on the unit square
-(alpha = 1), on an N x N grid of intervals (h = 1/N).
+A C++17 / Open MPI solver for the 2D heat equation, run on a home-made cluster of
+three Ubuntu VMs (one ARM64, two x86-64) joined into one private network with Tailscale.
+It contains a serial reference solver, a 1D strip and a 2D block decomposition, a
+performance study with a model of the run time, and a live 3D demo.
 
-## Build
+**Highlights**
 
-On every VM, from the repository root (same path on every VM):
+- **Correct:** second-order convergence (observed order 2.000), and every parallel run writes
+  a field file **bit-identical** to the serial one, including on the mixed ARM + x86 cluster.
+- **Fast on one machine:** up to **3.2×** on the 4 cores of one VM.
+- **Honest across machines:** with 1.4–3.3 ms of network latency, using several machines only
+  pays off for large grids: blocks at N = 8192 reach **1.43×**; below that, 70–99 % of the
+  time goes into the halo exchange. A performance model built from the measured latency,
+  bandwidth and compute rate explains when and why.
+
+---
+
+## Contents
+
+1. [The problem](#1-the-problem)
+2. [The cluster](#2-the-cluster)
+3. [Build](#3-build)
+4. [Run](#4-run)
+5. [How the solver works](#5-how-the-solver-works)
+6. [Correctness](#6-correctness)
+7. [Performance](#7-performance)
+8. [Live demo](#8-live-demo)
+9. [Repository layout](#9-repository-layout)
+10. [Reproducing every result](#10-reproducing-every-result)
+11. [Use of AI](#11-use-of-ai)
+
+---
+
+## 1. The problem
+
+The heat equation u_t = α (u_xx + u_yy) on the unit square, α = 1, on a grid of N × N
+intervals (h = 1/N), with the explicit 5-point scheme
+
+```
+u[i,j]^(n+1) = u[i,j]^n + r · ( u[i-1,j] + u[i+1,j] + u[i,j-1] + u[i,j+1] - 4·u[i,j] )^n,   r = α·Δt / h²
+```
+
+The scheme is first order in time and second order in space, and stable for **r ≤ 1/4**
+(von Neumann analysis; the program refuses larger r).
+
+| Case | Initial value | Edges |
+|---|---|---|
+| `1` | u = 0 | all four edges held at u = 1 |
+| `2` | u = 0 | top and bottom (corners included) at u = 1, left and right at u = 0 |
+| `V` | sin(πx)·sin(πy) | all edges at 0; exact solution sin(πx)·sin(πy)·e^(−2π²t), used for verification |
+
+The derivations (finite differences, truncation error, stability, cost, communication model)
+are in [`docs/background_solutions.pdf`](docs/background_solutions.pdf).
+
+## 2. The cluster
+
+| VM | Host | Arch | vCPUs | RAM | Network |
+|---|---|---|---|---|---|
+| heat-mac | MacBook Pro (Apple M5) | ARM64 | 4 | 4 GB | Wi-Fi, VM bridged to the LAN |
+| heat-win1 | Windows laptop | x86-64 | 2 | 4 GB | Wi-Fi, VM behind NAT |
+| heat-win2 | Windows PC | x86-64 | 2 | 4 GB | Ethernet, VM bridged to the LAN |
+
+- Ubuntu Server 24.04.5 LTS, Open MPI 4.1.6, g++ 13 and CMake on every VM, under the same
+  user `mpi`, with passwordless SSH between all VMs. The VMs run under Multipass.
+- **Tailscale** gives every VM a stable private address and a name (`heat-mac`, …). With NAT
+  on every VM, traffic was relayed through Tailscale's DERP server in Paris (≈ 55 ms one-way);
+  bridging heat-mac and heat-win2 onto the LAN made **every pair direct**.
+- All MPI traffic is pinned to the Tailscale interface:
+  `--mca oob_tcp_if_include tailscale0 --mca btl_tcp_if_include tailscale0 --mca btl tcp,self`.
+- Example hostfile (`~/hosts`, with the VM you launch from first):
+
+  ```
+  heat-mac slots=4
+  heat-win1 slots=2
+  heat-win2 slots=2
+  ```
+
+**Measured network** (ping-pong, `pingpong.cpp`, fit t(m) = t_s + m·t_w):
+
+| Pair | Path | Latency t_s | Bandwidth |
+|---|---|---|---|
+| same VM (TCP loopback) | local | 2.6–3.7 µs | 7.4–12.5 GB/s |
+| heat-win1 ↔ heat-win2 | direct, Wi-Fi ↔ cable | 1.36 ms | 29.5 MB/s |
+| heat-mac ↔ heat-win2 | direct, Wi-Fi ↔ cable | 2.16 ms | 68.5 MB/s |
+| heat-mac ↔ heat-win1 | direct, Wi-Fi ↔ Wi-Fi | 3.28 ms | 21.4 MB/s |
+| heat-mac ↔ heat-win1, before bridging | DERP relay | ≈ 55 ms | — |
+
+## 3. Build
+
+On **every** VM, at the same path (`~/heat`), because each architecture needs its own binary:
 
 ```bash
 cmake -S . -B build && cmake --build build
 ```
 
-This builds `build/heat` with `-O2 -ffp-contract=off` (identical results on
-x86-64 and ARM64).
+This builds `build/heat` with `-O2 -ffp-contract=off`. The flag stops the ARM compiler from
+fusing multiply–adds, so ARM and x86 compute exactly the same numbers.
 
-## Run
+To keep the VMs in sync, commit on heat-mac, then run `git pull && cmake --build build` on the
+others (they clone from heat-mac over SSH: `git clone heat-mac:heat ~/heat`).
 
-On one VM (serial reference):
+## 4. Run
 
 ```bash
+# serial, one VM
 ./build/heat --case 2 --N 512 --r 0.24 --steps 500 --out u.bin
-```
 
-On the cluster (parallel versions, Parts 2 and 3):
-
-```bash
+# parallel, all three VMs
 mpirun --hostfile ~/hosts -np 8 \
   --mca oob_tcp_if_include tailscale0 --mca btl_tcp_if_include tailscale0 --mca btl tcp,self \
-  ./build/heat --decomp strips --case 2 --N 2048 --r 0.24 --steps 500
+  ./build/heat --decomp blocks --case 2 --N 2048 --r 0.24 --steps 500
 ```
-
-## Options
 
 | Option | Meaning | Example |
 |---|---|---|
-| `--case` | `1` (four hot edges), `2` (hot top and bottom), `V` (verification test) | `--case 2` |
+| `--case` | `1`, `2` or `V` (see above) | `--case 2` |
 | `--N` | number of intervals per direction | `--N 1024` |
-| `--r` | alpha·dt/h²; refused if above the stability limit 0.25 | `--r 0.2` |
-| `--T` | final time; dt is chosen so T/dt is an integer and r is not exceeded | `--T 0.05` |
-| `--steps` | fixed number of steps instead of `--T` (dt = r·h²) | `--steps 500` |
-| `--out` | output file for the final field (optional) | `--out u.bin` |
+| `--r` | α·Δt/h²; refused above the stability limit 0.25 | `--r 0.24` |
+| `--T` | final time; Δt is chosen so T/Δt is an integer and r is not exceeded | `--T 0.05` |
+| `--steps` | fixed number of steps instead of `--T` (Δt = r·h²) | `--steps 500` |
+| `--out` | write the final field | `--out u.bin` |
 | `--decomp` | `serial` (default), `strips`, `blocks` | `--decomp blocks` |
 | `--force` | run even with an unstable r (only for the Task 6.7 experiment) | |
-| `--snap`, `--frames` | live demo: write F+1 snapshots of the field to a file (not timed), plus `<file>.json` | `--snap s.snap --frames 60` |
+| `--snap`, `--frames` | live demo: write F+1 snapshots to a file (not timed), plus `<file>.json` | `--snap s.snap --frames 60` |
 
-Exactly one of `--T` and `--steps` must be given.
+Exactly one of `--T` and `--steps` is required.
 
-### Output
+**Output.** The field file is the full (N+1)×(N+1) grid, boundary included, as raw
+little-endian doubles in row-major order (row j is the line y = y_j, i varies fastest), with no
+header, written by rank 0. Standard output is one `key=value` line, for example:
 
-- **Field file** (`--out`): the full (N+1)×(N+1) grid, boundary included, as raw
-  little-endian doubles in row-major order (row j is the line y = y_j, i varies
-  fastest). No header.
-- **Standard output**: one `key=value` summary line, for example
-  `decomp=serial P=1 case=V N=64 steps=1024 r=0.2 dt=4.882813e-05 T=0.05 t_total=0.0030 t_comp=0.0030 t_comm=0.0 err_inf=1.03e-04 err_l2=5.17e-05`
-  (`err_inf` and `err_l2` only for test V). Times cover the time-stepping loop only.
-
-## Scripts
-
-| Script | What it does |
-|---|---|
-| `scripts/check_decomp.sh [strips\|blocks]` | runs serial and the parallel version for cases 1, 2, V, several N and P = 1–4, and checks with `cmp` that the field files are bit-for-bit identical (set `MPIRUN` to run across the cluster; see the script's header) |
-| `scripts/compare_fields.py a.bin b.bin` | largest difference between two field files |
-| `scripts/perf_runs.py` | Part 4: all performance runs (baseline, strong and weak scaling, 3 repeats), resumable, raw lines in `results/perf/runs.csv` |
-| `scripts/perf_analyze.py` | Part 4: medians, spread, speed-up, efficiency, communication share, performance model, plots → `results/perf/` |
-| `scripts/convergence.py [exe] [r]` | Task 7.2 convergence study on test V → `results/convergence.csv`, `results/convergence.png` |
-| `scripts/plot_field.py file.bin N [out.png]` | heat map of a field file |
-| `scripts/fit_pingpong.py results/pp_*.csv` | latency t_s and bandwidth from the ping-pong runs |
-
-## Code layout
-
-| File | Contents |
-|---|---|
-| `src/common.hpp` | parameters, the indexing function `idx`, the update `stencil` (shared by every decomposition) |
-| `src/field.cpp` | initial and boundary conditions of cases 1, 2 and V, exact solution of V |
-| `src/serial.cpp` | serial time loop with two swapped arrays |
-| `src/strips.cpp` | 1D strip decomposition: halo exchange with `MPI_Sendrecv`, `MPI_Gatherv` of the result |
-| `src/blocks.cpp` | 2D block decomposition: Cartesian process grid, rows and `MPI_Type_vector` columns, gather of the blocks |
-| `src/main.cpp` | command line, stability check, output, summary line |
-| `pingpong.cpp`, `hello.cpp` | Part 0 programs |
-
-## 1D strip decomposition (`--decomp strips`)
-
-- The N−1 interior rows are split into P contiguous strips; when N−1 is not
-  divisible by P, the first (N−1) mod P ranks get one extra row. Rank 0 owns the
-  bottom strip, rank P−1 the top one. P may be at most N−1.
-- Each rank stores its rows plus a ghost row below and above (local array of
-  nlocal+2 rows of N+1 values). On ranks 0 and P−1 the outer ghost row is the
-  plate's boundary row.
-- Every step starts with the halo exchange, two `MPI_Sendrecv` shifts:
-  (1) send the top owned row up, receive the bottom ghost row from below;
-  (2) send the bottom owned row down, receive the top ghost row from above.
-  The neighbours outside the plate are `MPI_PROC_NULL`, so every rank runs the same code.
-- Each row is one message of N+1 doubles sent straight from the array (no packing).
-- Exchange and computation are timed separately; the summary line reports the
-  maximum over ranks of each (`MPI_Reduce` with `MPI_MAX`).
-- Rank 0 assembles the field with `MPI_Gatherv` (only when `--out` is given or
-  for test V) and writes the same file as the serial version.
-- All versions call the same `stencil()` function, so the output is bit-for-bit
-  identical to serial (`scripts/check_decomp.sh strips`).
-
-## 2D block decomposition (`--decomp blocks`)
-
-- The P processes form a Py × Px grid chosen by `MPI_Dims_create` (Py ≥ Px; e.g.
-  4 → 2×2, 6 → 3×2, 8 → 4×2), built with `MPI_Cart_create` (non-periodic, no
-  reordering, so rank 0 stays rank 0). Neighbours come from `MPI_Cart_shift`;
-  at the plate's edges they are `MPI_PROC_NULL`.
-- Interior rows are split among the Py process rows and interior columns among
-  the Px process columns, with the same rule as the strips.
-- Each block has a ghost layer on all four sides: (ny+2) rows of (nx+2) values.
-- Halo exchange each step, four `MPI_Sendrecv` shifts: rows up and down (rows are
-  contiguous, sent directly), then columns right and left with a derived datatype
-  `MPI_Type_vector(ny, 1, nx+2, MPI_DOUBLE)` (no hand-made buffer).
-- Corner ghost values are never exchanged: the 5-point stencil only reads the
-  four direct neighbours.
-- For the output, each rank packs its block, rank 0 gathers them with
-  `MPI_Gatherv` and places each block in the full field. The file is bit-for-bit
-  identical to serial (`scripts/check_decomp.sh blocks`).
-- The summary line gives the grid as `Py=… Px=…`.
-
-## Performance study (Part 4)
-
-Run from `~/heat` on heat-mac, with heat-mac first in `~/hosts`, laptops plugged
-in, heavy applications closed, nothing else running in the VMs:
-
-```bash
-python3 scripts/perf_runs.py --quick        # 1-minute smoke test (results/perf_quick)
-python3 scripts/perf_runs.py                # the full study (hours); Ctrl+C and rerun to resume
-python3 scripts/perf_analyze.py             # tables, model and plots in results/perf/
+```
+decomp=strips P=8 Py=8 Px=1 case=1 N=128 steps=6827 r=0.239988 dt=1.464772e-05 T=0.1 t_total=52.23 t_comp=0.023 t_comm=52.22 nodes=3 hosts=heat-mac:4,heat-win1:2,heat-win2:2
 ```
 
-- Every run uses case 2, `--steps 500`, `--r 0.24`, and is repeated 3 times;
-  tables report the median and the spread ((max − min) / median).
-- Strong scaling: N = 512, 2048, 8192, P = 1 … 8, strips and blocks,
-  `--map-by node` (round robin over the VMs) and `--map-by slot` (fill each VM first).
-- Weak scaling: about 1024 × 1024 nodes per process, N = 1024·√P.
-- The summary line of every run records the machines it ran on (`hosts=`),
-  which the model uses.
-- The model (Task 8.2): time per step = (nodes of the largest block) × (time per
-  node of the slowest VM taking part, from the baseline) + Σ over messages
-  (t_s + 8·m·t_w) with t_s, t_w of the slowest link taking part (ping-pong).
+Times cover the time-stepping loop only and are the maximum over ranks. `err_inf` and `err_l2`
+are added for test V, and `hosts` records how many ranks ran on each machine.
 
-## Live demo
+## 5. How the solver works
 
-On heat-mac, as `mpi`, from `~/heat` (heat-mac first in `~/hosts`, `heat` rebuilt on every VM):
+**One update for every version.** The grid is one contiguous `std::vector<double>` per time
+level, indexed by `idx(i, j) = j·(N+1) + i`, and the two levels are swapped (not copied) after
+each step. Every version calls the same `stencil()` function with its operands in the same order,
+which is why the parallel output matches the serial output bit for bit.
+
+**1D strips** (`--decomp strips`, `src/strips.cpp`)
+- The N−1 interior rows are split into P contiguous strips; the first (N−1) mod P ranks get one
+  extra row. Each rank stores its rows plus one ghost row above and one below.
+- Each step starts with two `MPI_Sendrecv` shifts: top row up and bottom ghost row from below,
+  then bottom row down and top ghost row from above. Neighbours outside the plate are
+  `MPI_PROC_NULL`, so every rank runs the same code. A row is one message of N+1 doubles, sent
+  straight from the array.
+- Rank 0 assembles the result with `MPI_Gatherv`.
+
+**2D blocks** (`--decomp blocks`, `src/blocks.cpp`)
+- `MPI_Dims_create` chooses a Py × Px process grid (4 → 2 × 2, 8 → 4 × 2), `MPI_Cart_create`
+  builds it (non-periodic), and `MPI_Cart_shift` finds the four neighbours.
+- Each block has a ghost layer on all four sides. Rows are exchanged directly; columns use the
+  derived type `MPI_Type_vector(ny, 1, nx+2, MPI_DOUBLE)`. The 5-point stencil never reads the
+  corner ghosts, so they are not exchanged.
+
+**Why `MPI_Sendrecv`.** If every rank first called a blocking `MPI_Send`, rows larger than
+Open MPI's eager limit would wait for receives that no rank has posted yet: deadlock.
+`MPI_Sendrecv` posts both sides together.
+
+## 6. Correctness
+
+| Check | Result |
+|---|---|
+| Convergence study (test V, T = 0.05, r = 0.2, N = 16 … 256) | observed order **2.000** in both norms ([plot](results/convergence.png)) |
+| Strips vs serial (cases 1, 2, V; N = 8 … 256; P = 1–4), one VM | **72 / 72 bit-identical** |
+| Blocks vs serial, one VM | **72 / 72 bit-identical** |
+| Strips and blocks vs serial on all three VMs (ARM64 + x86-64) | **72 / 72 each, bit-identical** |
+| r 5 % above the limit (`--force`) | checkerboard instability growing from the corners ([image](results/unstable.png)) |
+
+`scripts/check_decomp.sh strips|blocks` runs these checks. A deliberately broken halo exchange
+makes them fail on differences as small as 10⁻¹¹.
+
+## 7. Performance
+
+363 runs (case 2, 500 steps, r = 0.24, 3 repeats each, medians) from `scripts/perf_runs.py`,
+analysed by `scripts/perf_analyze.py`. Tables and plots are in [`results/perf/`](results/perf/).
+
+| | N = 512 | N = 2048 | N = 8192 |
+|---|---|---|---|
+| Best speed-up, one VM (4 processes) | 2.78 | 3.18 | 2.71 |
+| Best speed-up across machines | 0.018 | 0.21 | **1.43** (blocks, P = 6) |
+| Time in halo exchange, across machines | > 90 % | ≈ 90 % | 70–90 % |
+
+- **Compute rate:** about 0.5 ns per grid node and step on heat-mac and heat-win2, and about
+  1 ns on heat-win1, so every step waits for heat-win1.
+- **Small grids are latency-bound:** strips (2 messages per step) beat blocks (4 messages).
+  **Large grids are bandwidth-bound:** at N = 8192 the run time follows the bytes that cross
+  between machines, and blocks, which send about 40 % fewer, are 37–45 % faster.
+- **The model** (Task 8.2): time per step = (nodes of the largest block) × (per-node time of the
+  slowest VM) + Σ over messages (t_s + 8·m·t_w) on the slowest link. It puts the crossover at
+  N ≈ 8192. With t_s = 1 µs (a real cluster) it predicts about 4–5× on 8 processes, then limited
+  by the slow node.
+- **Placement matters:** `--map-by slot` (fill a VM first) beats `--map-by node` (round robin),
+  because fewer neighbouring ranks sit on different machines.
+
+## 8. Live demo
 
 ```bash
-scripts/demo.sh                                   # cases 1 and 2, N = 128, T = 0.1, P = 8, strips, map-by node
+scripts/demo.sh                                       # cases 1 and 2, N = 128, T = 0.1, P = 8, strips, map-by node
 scripts/demo.sh --N 256 --P 6 --decomp blocks --map slot
 ```
 
-For each case the script runs the solver on the cluster with snapshots, runs it again on
-one process and checks with `cmp` that the final fields are bit-identical, and draws the
-plate in the terminal (`scripts/show_field.py`). It then serves `demo/` on port 8000:
-open the printed `http://192.168.x.x:8000/` address on the Mac to see the 3D view
-(`demo/index.html`, WebGL with three.js bundled in `demo/vendor/`, no internet needed).
-The browser only draws the snapshot files; all computation happens on the cluster.
+For each case the script runs the solver **on the cluster** with 60 snapshots, reruns it on one
+process and checks the final fields with `cmp`, and draws the plate in the terminal. It then
+serves `demo/` on port 8000: open the printed `http://192.168.x.x:8000/` address on the Mac for
+the **3D view** (WebGL, with three.js bundled in `demo/vendor/`, so no internet is needed). The
+plate is a surface whose height and colour are the temperature, animated over time, beside the
+run's processes, machines, times, communication share and the bit-identical check. The browser
+only draws the files the cluster wrote.
 
-## Other files
+A typical run: case 1 at N = 128 with 8 processes on 3 VMs takes about 52 s, against 0.06 s on
+one process. At this size each step computes for microseconds and waits milliseconds for the
+network.
 
-| File | Contents |
+To show earlier results without rerunning: `cd demo && python3 -m http.server 8000`.
+
+## 9. Repository layout
+
+| Path | Contents |
 |---|---|
-| `membw.cpp` | memory bandwidth of a VM (STREAM-style copy and triad): `g++ -O2 -fopenmp -o membw membw.cpp && ./membw` |
+| `src/common.hpp` | parameters, `idx()`, the shared `stencil()`, snapshot helper |
+| `src/field.cpp` | initial and boundary values of cases 1, 2, V; exact solution of V |
+| `src/serial.cpp` | serial reference solver |
+| `src/strips.cpp` | 1D strip decomposition |
+| `src/blocks.cpp` | 2D block decomposition |
+| `src/main.cpp` | options, stability check, output, summary line |
+| `hello.cpp`, `pingpong.cpp` | MPI hello-world and the latency/bandwidth benchmark |
+| `membw.cpp` | memory bandwidth of a VM (STREAM-style copy and triad) |
+| `results/` | raw outputs and plots: ping-pong, convergence, cluster checks, `perf/` |
+| `demo/` | the 3D viewer (`index.html`, `viewer.js`, bundled three.js) and its `data/` |
+| `docs/` | solutions to the background-notes Tasks (`.tex`, `.pdf`) |
+| `llm_log/` | all AI conversations (see below) |
+
+| Script | What it does |
+|---|---|
+| `scripts/check_decomp.sh` | bit-for-bit comparison of strips or blocks against serial |
+| `scripts/compare_fields.py` | largest difference between two field files |
+| `scripts/convergence.py` | convergence study on test V (table and log–log plot) |
+| `scripts/fit_pingpong.py` | latency and bandwidth from the ping-pong files |
+| `scripts/perf_runs.py` | every performance run, resumable, raw lines in `results/perf/runs.csv` |
+| `scripts/perf_analyze.py` | medians, speed-up, efficiency, communication share, model, plots |
+| `scripts/plot_field.py`, `scripts/show_field.py` | heat map of a field file (PNG; terminal) |
+| `scripts/demo.sh` | the live demo |
 | `scripts/tasks_numeric.py` | numerical experiments of background-notes Tasks 3.2(c), 3.5 and 4.1 |
-| `docs/background_solutions.tex`, `.pdf` | solutions to the background-notes Tasks |
+
+## 10. Reproducing every result
+
+From `~/heat` on heat-mac, as `mpi` (cluster commands need heat-mac first in `~/hosts`):
+
+| Result | Command |
+|---|---|
+| Ping-pong | `mpirun --host heat-mac:1,heat-win1:1 -np 2 <tailscale options> ./pingpong > results/pp_mac_win1.csv`, then `python3 scripts/fit_pingpong.py results/pp_*.csv` |
+| Convergence study | `python3 scripts/convergence.py` |
+| Bit-identical checks | `scripts/check_decomp.sh strips` (and `blocks`); across the cluster: `MPIRUN="mpirun --hostfile ~/hosts --map-by node <tailscale options>" scripts/check_decomp.sh strips` |
+| Performance study (≈ 1 h) | `python3 scripts/perf_runs.py` (resumable), then `python3 scripts/perf_analyze.py` |
+| Memory bandwidth | `g++ -O2 -fopenmp -o membw membw.cpp && OMP_NUM_THREADS=1 ./membw && ./membw` |
+| Background Tasks 3.2(c), 3.5, 4.1 | `python3 scripts/tasks_numeric.py` |
+| Live demo | `scripts/demo.sh` |
+
+## 11. Use of AI
+
+Code, scripts and documents were written with help from an AI assistant (Claude, Anthropic),
+following Section 12 of the project rules. The complete conversations, including the agentic
+sessions in which the assistant ran commands and wrote files, are in [`llm_log/`](llm_log/).
+Every team member has checked the code and the results and can explain them.
