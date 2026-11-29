@@ -332,3 +332,26 @@ how to test the demo
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally, not pushed) |
+
+---
+
+## 2026-11-29 20:10 (UTC+2): how to run the demo
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+how to run the demo
+```
+
+### Response (full)
+
+> Step-by-step instructions: start the 3 VMs, check that Tailscale links are direct, run `scripts/demo.sh` on heat-mac as `mpi` from `~/heat`, open the printed address on the Mac and hard-refresh, plus options, what to show, and the fallback (serving the saved run). The full text is the chat reply of this turn.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
