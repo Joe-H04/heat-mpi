@@ -1,0 +1,137 @@
+/* Parallel 2D heat diffusion — shared look.
+   Palette: paper #F7F5F0, card #EFE9DF, ink #14213D, body #4A5568,
+   heat accent #C2501F, model blue #2F6FB0. */
+
+section {
+  padding: 96px 128px;
+  background: #F7F5F0;
+  color: #14213D;
+  font-family: 'Inter', Arial, sans-serif;
+  font-size: 24px;
+  display: flex;
+  flex-direction: column;
+}
+
+.eyebrow {
+  font-family: 'Space Grotesk', Arial, sans-serif;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  color: #C2501F;
+  margin: 0 0 12px 0;
+}
+
+h2 {
+  font-family: 'Space Grotesk', Arial, sans-serif;
+  font-size: 56px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #14213D;
+  margin: 0 0 28px 0;
+}
+
+h3 {
+  font-family: 'Space Grotesk', Arial, sans-serif;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #14213D;
+  margin: 0 0 8px 0;
+}
+
+p {
+  font-size: 24px;
+  line-height: 1.35;
+  color: #4A5568;
+  margin: 0;
+}
+
+.note {
+  font-size: 24px;
+  line-height: 1.35;
+  color: #4A5568;
+  margin: 10px 0 0 0;
+}
+
+.data {
+  font-family: 'Inter', Arial, sans-serif;
+  font-size: 24px;
+  color: #14213D;
+  width: 100%;
+}
+
+.row {
+  display: flex;
+  flex-direction: row;
+  gap: 32px;
+}
+
+.card {
+  background: #EFE9DF;
+  border-radius: 16px;
+  padding: 18px 26px 20px 26px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+}
+
+.label {
+  font-size: 24px;
+  font-weight: 600;
+  color: #4A5568;
+}
+
+.big {
+  font-family: 'Space Grotesk', Arial, sans-serif;
+  font-size: 52px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #C2501F;
+  margin: 2px 0 6px 0;
+}
+
+.big2 {
+  font-family: 'Space Grotesk', Arial, sans-serif;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #C2501F;
+  margin: 4px 0 8px 0;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', 'Courier New', monospace;
+  font-size: 26px;
+  line-height: 1.35;
+  color: #14213D;
+  margin: 4px 0 8px 0;
+}
+
+/* slide 1 */
+.netcol { width: 720px; display: flex; flex-direction: column; }
+.stat { width: 440px; }
+.bottom { margin-top: 28px; }
+
+/* slide 2 */
+.colleft { width: 772px; display: flex; flex-direction: column; gap: 16px; }
+.colright { width: 860px; display: flex; flex-direction: column; }
+.steps { font-size: 24px; line-height: 1.35; color: #14213D; margin: 0; padding-left: 34px; }
+.diagram { width: 860px; height: 410px; object-fit: contain; border-radius: 12px; }
+.proof {
+  margin-top: 24px;
+  background: #14213D;
+  border-radius: 14px;
+  padding: 16px 26px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 18px;
+}
+.proofmark { color: #8FD19E; font-size: 40px; font-weight: 700; line-height: 1; margin: 0; }
+.prooftext { font-size: 26px; line-height: 1.3; color: #F7F5F0; }
+
+/* slide 3 */
+.colchart { width: 900px; display: flex; flex-direction: column; }
+.chart { width: 900px; height: 571px; object-fit: contain; }
+.colstats { width: 732px; display: flex; flex-direction: column; gap: 16px; }
+.lessons { font-size: 24px; line-height: 1.35; color: #14213D; margin: 4px 0 0 0; padding-left: 30px; }

@@ -1,0 +1,35 @@
+<section id="infra">
+<p class="eyebrow">1 · INFRASTRUCTURE</p>
+<h2>What our 3-VM cluster can deliver</h2>
+<table class="data">
+<tr><th style="width:10%">Node (VM)</th><th style="width:27%">Host CPU, RAM</th><th style="width:13%">VM gets</th><th style="width:19%">Bandwidth in VM, 1 core / all cores</th><th style="width:11%">Host peak</th><th style="width:20%">GPU</th></tr>
+<tr><td>heat-mac</td><td>Apple M5, 10 cores, 16 GB</td><td>4 vCPU, 4 GB</td><td>100 / 115 GB/s</td><td>153 GB/s</td><td>M5 10-core GPU</td></tr>
+<tr><td>heat-win1</td><td>i7-13650HX, 14 cores, 24 GB</td><td>2 vCPU, 4 GB</td><td>19 / 27 GB/s</td><td>77 GB/s</td><td>RTX 4050 (6 GB)</td></tr>
+<tr><td>heat-win2</td><td>i9-14900KS, 24 cores, 48 GB</td><td>2 vCPU, 4 GB</td><td>43 / 62 GB/s</td><td>128 GB/s</td><td>RTX 5070 Ti (16 GB)</td></tr>
+</table>
+<p class="note">Bandwidth: STREAM-style triad (membw.cpp) inside each VM. The VMs use 2–4 of 10–24 cores, and no GPU: Multipass has no GPU passthrough.</p>
+<div class="row bottom">
+<div class="netcol">
+<h3>Network: ping-pong, t(m) = t_s + m·t_w</h3>
+<table class="data">
+<tr><th style="width:26%">Pair</th><th style="width:30%">Link</th><th style="width:20%">Latency</th><th style="width:24%">Bandwidth</th></tr>
+<tr><td>inside a VM</td><td>loopback</td><td>3 µs</td><td>7–12 GB/s</td></tr>
+<tr><td>win1 ↔ win2</td><td>Wi-Fi ↔ cable</td><td>1.36 ms</td><td>29.5 MB/s</td></tr>
+<tr><td>mac ↔ win2</td><td>Wi-Fi ↔ cable</td><td>2.16 ms</td><td>68.5 MB/s</td></tr>
+<tr><td>mac ↔ win1</td><td>Wi-Fi ↔ Wi-Fi</td><td>3.28 ms</td><td>21.4 MB/s</td></tr>
+</table>
+<p class="note">All pairs direct after bridging the VMs; through the DERP relay (Paris) it was ≈ 55 ms.</p>
+</div>
+<div class="card stat">
+<p class="label">Best step on one node, N = 8192</p>
+<p class="big">≈ 9 ms</p>
+<p>16 bytes per node ÷ 115 GB/s (heat-mac, 4 cores); measured 12 ms. One core: 11 / 25 / 57 ms on mac / win2 / win1.</p>
+</div>
+<div class="card stat">
+<p class="label">Prediction</p>
+<p class="big2">Communication dominates</p>
+<p>Across VMs a step waits ≥ 3–7 ms of latency, plus 3 ms per 64 KB row on the slowest link. 8 ranks compute 0.3–0.6 ms (N = 2048), 4–9 ms (N = 8192).</p>
+</div>
+</div>
+<aside>Presenter: Member 1. Three Ubuntu 24.04 VMs under Multipass, one per laptop, joined by Tailscale. The VMs only get 2 to 4 of the host cores and no GPU. Memory bandwidth explains the node speeds: heat-win1 has the slowest memory (19 GB/s on one core), so it is about twice as slow per node as the others and every step waits for it. Best possible step: each update reads and writes about 16 bytes, so at N = 8192 the 67 million nodes need about 1 GB of traffic per step, about 9 ms at 115 GB/s. Network: 1.4 to 3.3 ms latency between VMs against 3 microseconds inside one, so a step spread over machines pays milliseconds of waiting while each rank computes for well under a millisecond at N = 2048: communication should dominate unless the grid is very large.</aside>
+</section>

@@ -1,0 +1,31 @@
+<section id="results">
+<p class="eyebrow">3 · RESULTS AND WHAT WE LEARNED</p>
+<h2>Across machines, only big grids pay off</h2>
+<div class="row">
+<div class="colchart">
+<img class="chart" src="/_blob/67e56faafe2e53468ae8a741ea37e0cd" alt="Bar chart of speed-up over one process for 8 ranks on 3 VMs. N = 512: strips 0.018 measured, 0.021 model; blocks 0.013, 0.011. N = 2048: strips 0.18, 0.25; blocks 0.19, 0.15. N = 8192: strips 0.75, 1.57; blocks 1.38, 1.27. Only N = 8192 crosses the break-even line at 1.">
+<p class="note">8 ranks on 3 VMs (--map-by slot), case 2, 500 steps, r = 0.24; medians of 3 runs.</p>
+</div>
+<div class="colstats">
+<div class="card">
+<p class="label">Distributing starts to pay off at</p>
+<p class="big">N ≈ 8192</p>
+<p>Blocks: 1.38× on 8 ranks, 1.43× on 6. The model puts the crossover there too, but overrates strips (1.57× predicted, 0.75× measured).</p>
+</div>
+<div class="card">
+<p class="label">Time spent communicating across VMs</p>
+<p class="big">66–99 %</p>
+<p>89–99.9 % for N ≤ 2048, 66–91 % at N = 8192. Inside one VM it stays under 30 %, and 4 cores give 2.3–3.2×.</p>
+</div>
+<div class="card">
+<p class="label">What we learned</p>
+<ul class="lessons">
+<li>Small N is latency-bound: strips (2 messages) beat blocks (4).</li>
+<li>Large N is bandwidth-bound: blocks send ~40 % fewer bytes and win.</li>
+<li>With t_s = 1 µs the model gives 4–5× on 8 ranks; then the slow node limits.</li>
+</ul>
+</div>
+</div>
+</div>
+<aside>Presenter: Member 1 (Member 3 can take the strips-versus-blocks point). The chart compares measured speed-up with the model for all 8 ranks on the 3 VMs. At N = 512 the cluster is 50 to 100 times slower than one process; at N = 2048 still about 5 times slower; only at N = 8192 do blocks cross the break-even line, 1.38 times on 8 ranks and 1.43 on 6. The model predicts the crossover at about N = 8192 too. It underestimates communication when many ranks send at once over the shared Wi-Fi and Tailscale path, which is why it overrates strips at N = 8192: there the run time follows the total bytes crossing machines, and blocks send about 40 percent fewer. Live demo: case 1 at N = 128 takes 52 seconds on the cluster and 0.06 seconds on one process, with 99.9 percent of the time spent communicating. On a real cluster with 1 microsecond latency the same model predicts 4 to 5 times on 8 ranks, then limited by the slow node.</aside>
+</section>

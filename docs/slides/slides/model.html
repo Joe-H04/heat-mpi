@@ -1,0 +1,35 @@
+<section id="model">
+<p class="eyebrow">2 · DISCRETIZATION AND COMPUTE MODEL</p>
+<h2>One stencil, split two ways</h2>
+<div class="row">
+<div class="colleft">
+<div class="card">
+<h3>Update rule and stability</h3>
+<p class="mono">u[i,j] ← u + r·(u_W + u_E + u_S + u_N − 4u)</p>
+<p>r = αΔt/h². Von Neumann: the checkerboard mode has G = 1 − 8r, so <b>r ≤ 1/4</b>; the program refuses larger r.</p>
+</div>
+<div class="card">
+<h3>One time step</h3>
+<ol class="steps">
+<li>Halo exchange: 2 MPI_Sendrecv (strips) or 4 (blocks)</li>
+<li>Update every owned node with the shared stencil()</li>
+<li>Swap the two time levels (no copy)</li>
+</ol>
+</div>
+<div class="card">
+<h3>Performance model (Task 8.2)</h3>
+<p class="mono">T_step = W_max·τ_slowest + Σ(t_s + 8m·t_w)</p>
+<p>Largest block × per-node time of the slowest VM, plus each message on the slowest link.</p>
+</div>
+</div>
+<div class="colright">
+<img class="diagram" src="/_blob/afe45aaa1ec17317ddb4f8053fc4b03b" alt="Left: a 12 by 12 grid split into 4 horizontal strips with dashed ghost rows between them. Right: the same grid split into a 4 by 2 grid of 8 blocks, with row and column halos marked.">
+<p class="note">Strips: the N−1 interior rows split over P ranks, one ghost row above and below; rows are contiguous, one message each. Blocks: Py × Px grid (MPI_Dims_create, MPI_Cart_create), a ghost layer on four sides; columns sent as MPI_Type_vector; corner ghosts are never read.</p>
+</div>
+</div>
+<div class="proof">
+<p class="proofmark">✓</p>
+<p class="prooftext">Correct: convergence order 2.000 on the exact test, and parallel output bit-identical to serial (72/72 strips, 72/72 blocks) on the mixed ARM + x86 cluster.</p>
+</div>
+<aside>Presenters: Member 2 (update rule, strips, one time step), then Member 3 (stability, blocks, model, correctness). The update rule comes from central differences in x and y plus forward Euler in time; it is first order in time and second order in space. Stability: the worst Fourier mode is the checkerboard, amplified by 1 minus 8r, which stays within minus 1 only if r is at most one quarter. Strips exchange two rows per step; blocks exchange two rows and two columns, the columns described by an MPI vector type so nothing is copied by hand; the five-point stencil never reads the corner ghosts. Every version calls the same stencil function in the same order, which is why the parallel output matches the serial one bit for bit, even between ARM and x86 (compiled with -ffp-contract=off). The model: the largest block times the per-node time of the slowest VM, plus latency and transfer time for each message on the slowest link, with no fitted parameters.</aside>
+</section>
