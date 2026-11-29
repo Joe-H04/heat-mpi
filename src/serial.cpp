@@ -59,8 +59,5 @@ Timing run_serial(const Params& p, std::vector<double>& u, Snapshots& snap)
     t.total = t_loop;
     t.comp = t_loop;
     t.comm = 0.0;
-    t.my_total = t.total;
-    t.my_comp = t.comp;
-    t.my_comm = t.comm;
     return t;
 }
