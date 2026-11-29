@@ -16,7 +16,7 @@ performance study with a model of the run time, and a live demo with a 2D heat-m
   a field file **bit-identical** to the serial one, including on the mixed ARM + x86 cluster.
 - **Fast on one machine:** up to **3.2×** on the 4 cores of one VM.
 - **Honest across machines:** with 1.4–3.3 ms of network latency, using several machines only
-  pays off for large grids: blocks at N = 8192 reach **1.43×**; below that, 70–99 % of the
+  pays off for large grids: blocks at N = 8192 reach **1.43×**; below that, about 90 % or more of the
   time goes into the halo exchange. A performance model built from the measured latency,
   bandwidth and compute rate explains when and why.
 ---
@@ -208,7 +208,7 @@ analysed by `scripts/perf_analyze.py`. Tables and plots are in [`results/perf/`]
   between machines, and blocks, which send about 40 % fewer, are 37–45 % faster.
 - **The model** (Task 8.2): time per step = (nodes of the largest block) × (per-node time of the
   slowest VM) + Σ over messages (t_s + 8·m·t_w) on the slowest link. It puts the crossover at
-  N ≈ 8192. With t_s = 1 µs (a real cluster) it predicts about 4–5× on 8 processes, then limited
+  N ≈ 8192. With t_s = 1 µs (a real cluster) it predicts 3.7–5.4× on 8 processes, then limited
   by the slow node.
 - **Placement matters:** `--map-by slot` (fill a VM first) beats `--map-by node` (round robin),
   because fewer neighbouring ranks sit on different machines.
