@@ -18,6 +18,16 @@ function cmap(u) {
   return [0, 1, 2].map((i) => Math.round(c0[i] + s * (c1[i] - c0[i])));
 }
 
+// ---------- one colour per machine (in order of first appearance among the ranks)
+const MACHINE_COLOURS = ["#58a6ff", "#56d364", "#d2a8ff", "#f778ba", "#79c0ff"];
+let machineColour = {};                                 // host name -> colour
+function setMachines(m) {
+  machineColour = {};
+  const names = m.rank_hosts || m.hosts.split(",").map((h) => h.split(":")[0]);
+  for (const h of names)
+    if (!(h in machineColour)) machineColour[h] = MACHINE_COLOURS[Object.keys(machineColour).length % MACHINE_COLOURS.length];
+}
+
 // ---------- same split as src/strips.cpp: strip_rows(N, P, rank)
 function stripRows(N, P, rank) {
   const M = N - 1, base = Math.floor(M / P), extra = M % P;
@@ -100,8 +110,11 @@ function select(c) {
   document.getElementById("v-p").textContent = m.P;
   document.getElementById("v-dec").textContent = m.decomp === "blocks" ? `blocks ${m.Py}×${m.Px}` : m.decomp;
   document.getElementById("v-steps").textContent = `${m.steps.toLocaleString()} · ${(+m.r).toFixed(3)}`;
+  setMachines(m);
   document.getElementById("v-hosts").innerHTML = m.hosts.split(",")
-    .map((h) => { const [n, k] = h.split(":"); return `<span>${n} × ${k}</span>`; }).join("");
+    .map((h) => { const [n, k] = h.split(":");
+                  return `<span><i style="background:${machineColour[n]}"></i>${n} × ${k}</span>`; }).join("");
+  showRankTimes(m);
   document.getElementById("v-time").textContent = fmt(m.t_total);
   document.getElementById("v-serial").textContent = m.serial_t_total != null ? fmt(m.serial_t_total) : "–";
   const share = m.t_total > 0 ? (100 * m.t_comm) / m.t_total : 0;
@@ -114,6 +127,20 @@ function select(c) {
   slider.max = m.frames;
   playing = false; playBtn.textContent = "▶ Play";
   setFrame(m.frames);                                  // open on the final field; Play starts from t = 0
+}
+
+// one bar per rank: computing (orange) and communicating (grey) time, to the same scale
+function showRankTimes(m) {
+  const card = document.getElementById("ranks-card"), box = document.getElementById("v-ranks");
+  if (!m.rank_times || !m.rank_hosts) { card.style.display = "none"; return; }
+  card.style.display = "";
+  const tmax = Math.max(...m.rank_times.map((t) => t[0]));
+  box.innerHTML = m.rank_times.map(([tot, comp, comm], q) => {
+    const host = m.rank_hosts[q], c = (100 * comp) / tmax, w = (100 * comm) / tmax;
+    return `<div class="rk"><span class="rn" style="color:${machineColour[host]}">${q} ${host}</span>` +
+           `<span class="rb"><b style="width:${c}%"></b><s style="width:${w}%"></s></span>` +
+           `<span class="rt">${fmt(tot)}</span></div>`;
+  }).join("");
 }
 
 function setFrame(f) {
@@ -170,11 +197,21 @@ function draw() {
     for (let a = 0; a < L.Py; a++)
       for (let b = 0; b < L.Px; b++) {
         const yc = (L.ys[a][0] + L.ys[a][1]) / 2 / N, xc = (L.xs[b][0] + L.xs[b][1]) / 2 / N;
-        const text = `rank ${a * L.Px + b}`;
-        g.fillStyle = "rgba(13,17,23,0.7)";
-        const w = g.measureText(text).width + 10;
-        g.fillRect(px(xc) - w / 2, py(yc) - 10, w, 20);
-        g.fillStyle = "#e6edf3"; g.fillText(text, px(xc), py(yc));
+        const q = a * L.Px + b, host = m.rank_hosts ? m.rank_hosts[q] : null;
+        const col = host ? machineColour[host] : "#e6edf3";
+        if (host) {                                   // thin frame in the machine's colour
+          const x0 = px((L.xs[b][0] - 0.5) / N), x1 = px((L.xs[b][1] + 0.5) / N);
+          const y0 = py((L.ys[a][1] + 0.5) / N), y1 = py((L.ys[a][0] - 0.5) / N);
+          g.strokeStyle = col; g.lineWidth = 2;
+          g.strokeRect(x0 + 3, y0 + 3, x1 - x0 - 6, y1 - y0 - 6);
+        }
+        const text = host ? `rank ${q} · ${host}` : `rank ${q}`;
+        const w = g.measureText(text).width + 12;
+        g.fillStyle = "rgba(13,17,23,0.82)";
+        g.fillRect(px(xc) - w / 2, py(yc) - 11, w, 22);
+        g.strokeStyle = col; g.lineWidth = 1.5;
+        g.strokeRect(px(xc) - w / 2 + 0.5, py(yc) - 10.5, w - 1, 21);
+        g.fillStyle = col; g.fillText(text, px(xc), py(yc));
       }
   }
 

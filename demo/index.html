@@ -31,6 +31,15 @@
   .card.wide { grid-column: 1 / -1; }
   .hosts span { display: inline-block; margin: 2px 4px 0 0; padding: 1px 7px; border-radius: 10px;
                 background: #21262d; font-size: 12px; }
+  .hosts i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  .rk { display: grid; grid-template-columns: 92px 1fr 52px; gap: 6px; align-items: center;
+        font-size: 11.5px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .rk .rn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rk .rb { display: flex; height: 9px; background: #21262d; border-radius: 3px; overflow: hidden; }
+  .rk .rb b { background: var(--accent); } .rk .rb s { background: #6e7681; }
+  .rk .rt { color: var(--muted); text-align: right; }
+  .leg { float: right; text-transform: none; letter-spacing: 0; }
+  .leg b { color: var(--accent); font-weight: 400; } .leg s { color: #8b949e; text-decoration: none; }
   .badge { border-radius: 8px; padding: 9px 11px; font-weight: 600; font-size: 13.5px; }
   .badge.ok { background: rgba(63,185,80,.13); color: var(--ok); border: 1px solid rgba(63,185,80,.4); }
   .badge.bad { background: rgba(248,81,73,.13); color: var(--bad); border: 1px solid rgba(248,81,73,.4); }
@@ -83,9 +92,11 @@
       <div class="card wide"><div class="k">Time spent communicating</div>
         <div class="v" id="v-comm">–</div><div class="bar"><div id="v-commbar" style="width:0"></div></div></div>
     </div>
+    <div class="card wide" id="ranks-card" style="display:none"><div class="k">Time per rank
+      <span class="leg"><b>■</b> compute <s>■</s> communicate</span></div><div id="v-ranks"></div></div>
     <div class="badge none" id="v-check">Bit-identical check: –</div>
     <div class="foot">Colour = temperature u (0 cold, 1 hot); one square per grid node.<br>
-      Hover the plate to read u. The dashed lines show which process computed which part.</div>
+      Hover the plate to read u. Dashed lines and coloured frames show which process, on which machine, computed which part.</div>
   </aside>
   <main id="view">
     <canvas id="plot"></canvas>
@@ -101,6 +112,6 @@
     <div id="msg">Loading results…</div>
   </main>
 </div>
-<script src="viewer.js?v=2d"></script>
+<script src="viewer.js?v=2e"></script>
 </body>
 </html>
