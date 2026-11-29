@@ -1,0 +1,785 @@
+% Heat MPI: team study guide for the oral exam (LaTeX version of the Claude doc)
+% build:  latexmk -pdf study_guide.tex   (or: pdflatex study_guide.tex, twice)
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,array}
+\usepackage[table]{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{heat}{HTML}{C2501F}
+\definecolor{ink}{HTML}{14213D}
+\definecolor{codebg}{HTML}{F5F3EE}
+\definecolor{cmt}{HTML}{6B7280}
+\definecolor{kw}{HTML}{2F6FB0}
+
+\titleformat{\section}{\Large\bfseries\color{ink}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\large\bfseries\color{ink}}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{2.2ex plus 1ex}{1.2ex}
+
+\lstset{
+  language=C++, basicstyle=\ttfamily\small, backgroundcolor=\color{codebg},
+  keywordstyle=\color{kw}\bfseries, commentstyle=\color{cmt}\itshape,
+  frame=single, rulecolor=\color{codebg}, framesep=4pt, xleftmargin=6pt, xrightmargin=6pt,
+  columns=fullflexible, keepspaces=true, breaklines=true, showstringspaces=false,
+  morekeywords={constexpr,size_t}, aboveskip=8pt, belowskip=8pt
+}
+\lstdefinestyle{sh}{language=bash, morekeywords={}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\q}[1]{\par\medskip\noindent\textbf{Q: #1}\enspace}
+\setlist{itemsep=2pt, topsep=4pt}
+\renewcommand{\arraystretch}{1.2}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{3em}
+\setlength{\parskip}{5pt}
+
+\title{\color{ink}\textbf{Heat MPI: Team Study Guide for the Oral Exam}\\[4pt]
+\large Parallel 2D heat diffusion with MPI over Tailscale}
+\author{Joe Houeiss and team}
+\date{29 November 2026 \quad$\cdot$\quad exam: Monday 30 November 2026}
+
+\begin{document}
+\maketitle
+
+Everything we built, in the order we present it. Read sections~\ref{sec:pitch}, \ref{sec:questions} and \ref{sec:cheat} first; the rest explains the why behind each answer.
+
+\tableofcontents
+
+% ---------------------------------------------------------------------------
+\section{The project in 60 seconds}\label{sec:pitch}
+
+\textbf{The pitch (every member must be able to say this).} We solve the 2D heat equation on a square plate with an explicit 5-point finite-difference scheme. The work is split over MPI processes on three laptops: each runs one Ubuntu VM, and the VMs are joined by a Tailscale VPN. We built two splits, horizontal strips and 2D blocks. Both give output bit-identical to the serial code, even across ARM and x86. The scheme converges at exactly second order. Because the laptops talk over Wi-Fi with 1.4--3.3\,ms latency, communication dominates. Spreading over machines only pays off for very large grids ($N \approx 8192$, $1.43\times$ at best). Inside one VM, 4 cores give up to $3.2\times$.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l l X@{}}
+\toprule
+What & Value & Why it matters \\
+\midrule
+Stability limit & $r = \alpha\Delta t/h^2 \le 1/4$ & Larger $r$ makes the checkerboard mode blow up \\
+Convergence order & $2.000$ & Matches the $O(h^2)$ truncation error \\
+Latency between VMs & 1.4--3.3\,ms (in a VM: 3\,\textmu s) & About $1000\times$ slower than a real cluster \\
+Crossover & $N \approx 8192$ & Below that, several machines are slower than one process \\
+Communication share & 66--99.9\,\% & Communication, not computation, sets the run time \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{The one-sentence conclusion:} the code is correct and scales inside a machine, but our network is about $1000\times$ slower than a real cluster interconnect. Only grids with enough work per message (large $N$, blocks) beat a single process.
+
+% ---------------------------------------------------------------------------
+\section{The cluster}
+
+Three VMs, one per laptop, form one MPI cluster over a Tailscale VPN. After bridging, every pair of VMs talks directly at 1.4--3.3\,ms latency.
+
+\begin{center}
+\includegraphics[width=0.9\linewidth]{cluster.png}
+\end{center}
+
+\textbf{How it was built}
+\begin{enumerate}
+\item \textbf{One VM per laptop} with Multipass: Ubuntu Server 24.04, Open MPI 4.1.6, g++ 13 and CMake. Each VM has the same user \code{mpi}.
+\item \textbf{Tailscale on every VM.} Each VM gets a stable private address and a MagicDNS name (heat-mac, heat-win1, heat-win2), whatever network the laptop is on.
+\item \textbf{Passwordless SSH between all pairs.} Each VM's public key goes into the others' \code{authorized\_keys}, because \code{mpirun} starts the remote ranks over SSH.
+\item \textbf{Same code path everywhere} (\code{\textasciitilde/heat}), built on each VM. The Mac VM is ARM64 and the Windows VMs are x86-64, so each needs its own binary.
+\item \textbf{Hostfile} \code{\textasciitilde/hosts} on heat-mac: heat-mac first with 4 slots, then heat-win1 and heat-win2 with 2 slots each (\code{hosts.example}).
+\item \textbf{Pin MPI to the tunnel} (added to every \code{mpirun}):
+\begin{lstlisting}[style=sh]
+--mca oob_tcp_if_include tailscale0 --mca btl_tcp_if_include tailscale0 --mca btl tcp,self
+\end{lstlisting}
+\end{enumerate}
+
+\textbf{What the MCA flags mean}
+\begin{itemize}
+\item \code{oob\_tcp\_if\_include tailscale0}: the out-of-band channel (start-up, wiring the processes together) uses only the Tailscale interface.
+\item \code{btl\_tcp\_if\_include tailscale0}: the data messages (the TCP ``byte transfer layer'') use only the Tailscale interface. Without it, Open MPI may try a LAN or NAT address that the other VM cannot reach, and hang.
+\item \code{btl tcp,self}: use TCP between processes, and \code{self} for a process sending to itself.
+\end{itemize}
+
+\textbf{Why bridging mattered (a good story for the exam).} At first every VM sat behind NAT. Tailscale could not open a direct path, so traffic went through a DERP relay server in Paris at about 55\,ms. Relaunching the Mac and win2 VMs with Multipass \code{--bridged} gave them their own LAN addresses. After that, Tailscale built direct WireGuard links between every pair, at 1.4--3.3\,ms. On Windows, bridging can only be chosen when the VM is launched.
+
+\textbf{Hardware}
+
+{\small
+\begin{tabularx}{\linewidth}{@{}l X l l l X@{}}
+\toprule
+VM & Host CPU, RAM & VM gets & Bandwidth in VM (1 core / all) & Host peak & GPU (not usable) \\
+\midrule
+heat-mac & Apple M5, 10 cores (4P+6E), 16\,GB & 4 vCPU, 4\,GB & 100 / 115\,GB/s & 153\,GB/s & M5 10-core GPU \\
+heat-win1 & i7-13650HX, 14 cores (6P+8E), 24\,GB DDR5-4800 & 2 vCPU, 4\,GB & 19 / 27\,GB/s & $\sim$77\,GB/s & RTX 4050, 6\,GB \\
+heat-win2 & i9-14900KS, 24 cores (8P+16E), 48\,GB DDR5-8000 & 2 vCPU, 4\,GB & 43 / 62\,GB/s & $\sim$128\,GB/s & RTX 5070 Ti, 16\,GB \\
+\bottomrule
+\end{tabularx}}
+
+The GPUs are unusable because Multipass has no GPU passthrough, so Part 5 (GPU) was skipped. The VMs also see only 2--4 of the host's cores.
+
+\textbf{Network} (MPI ping-pong, least-squares fit of $t(m) = t_s + m\,t_w$)
+
+\begin{center}
+\begin{tabular}{@{}l l r r@{}}
+\toprule
+Pair & Path & Latency $t_s$ & Bandwidth $1/t_w$ \\
+\midrule
+Same VM & TCP loopback & 2.6--3.7\,\textmu s & 7.4--12.5\,GB/s \\
+heat-win1 -- heat-win2 & Wi-Fi -- cable & 1.36\,ms & 29.5\,MB/s \\
+heat-mac -- heat-win2 & Wi-Fi -- cable & 2.16\,ms & 68.5\,MB/s \\
+heat-mac -- heat-win1 & Wi-Fi -- Wi-Fi & 3.28\,ms & 21.4\,MB/s \\
+heat-mac -- heat-win1, before bridging & DERP relay & $\approx 55$\,ms & -- \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The link through the cable (win2) is the fastest; Wi-Fi to Wi-Fi is the slowest, at about $1000\times$ the latency of a real cluster (1\,\textmu s).
+
+% ---------------------------------------------------------------------------
+\section{The numerics}
+
+The scheme is explicit FTCS on a 5-point stencil: second order in space, first order in time, and stable only for $r \le 1/4$. With $r$ held fixed the error falls as $h^2$, and we measured exactly that: order 2.000.
+
+\textbf{The equation.} On the unit square, with fixed values on the edges (Dirichlet) and $\alpha = 1$:
+\[
+\frac{\partial u}{\partial t} = \alpha\left(\frac{\partial^2 u}{\partial x^2} + \frac{\partial^2 u}{\partial y^2}\right).
+\]
+The grid has $N$ intervals per side, $h = 1/N$, so $(N+1)^2$ nodes and $(N-1)^2$ unknowns inside.
+
+\textbf{Derivation (be ready to write this on the board).}
+\begin{enumerate}
+\item Forward difference in time, error $O(\Delta t)$:
+\(\displaystyle \frac{\partial u}{\partial t} \approx \frac{u^{n+1}_{i,j} - u^n_{i,j}}{\Delta t}.\)
+\item Central differences in space, error $O(h^2)$:
+\(\displaystyle \frac{\partial^2 u}{\partial x^2} \approx \frac{u^n_{i-1,j} - 2u^n_{i,j} + u^n_{i+1,j}}{h^2}\), and the same in $y$.
+\item Put them together and solve for $u^{n+1}$:
+\end{enumerate}
+\begin{equation}
+\boxed{\;u^{n+1}_{i,j} = u^n_{i,j} + r\left(u^n_{i-1,j} + u^n_{i+1,j} + u^n_{i,j-1} + u^n_{i,j+1} - 4u^n_{i,j}\right), \qquad r = \frac{\alpha\,\Delta t}{h^2}\;}
+\end{equation}
+
+\textbf{Truncation error.} Taylor expansion gives
+\[
+\tau = \frac{\Delta t}{2}\,u_{tt} - \frac{\alpha h^2}{12}\left(u_{xxxx} + u_{yyyy}\right) + \dots = O(\Delta t) + O(h^2).
+\]
+With $r$ fixed, $\Delta t = r h^2/\alpha$, so both terms are $O(h^2)$: halving $h$ divides the error by 4 (order 2).
+
+\textbf{Stability (von Neumann).} Insert one Fourier mode $u^n_{i,j} = G^n e^{\mathrm{i}(i\theta + j\varphi)}$ into the update and divide by $G^n e^{\mathrm{i}(i\theta+j\varphi)}$. Using $e^{\mathrm{i}\theta} + e^{-\mathrm{i}\theta} - 2 = -4\sin^2(\theta/2)$:
+\begin{equation}
+G = 1 - 4r\left(\sin^2\frac{\theta}{2} + \sin^2\frac{\varphi}{2}\right).
+\end{equation}
+\begin{itemize}
+\item $G$ is real and at most 1. The danger is $G < -1$.
+\item The worst mode is $\theta = \varphi = \pi$, the \textbf{checkerboard} ($+\,-\,+\,-$ on the grid). There $G = 1 - 8r$.
+\item $1 - 8r \ge -1 \iff \boxed{r \le 1/4}$. In 1D, $G = 1 - 4r\sin^2(\theta/2)$ gives $r \le 1/2$; in 2D each direction adds a term, so the limit halves.
+\item In the code: \code{R\_MAX = 0.25}; \code{main.cpp} refuses $r > 0.25$ unless \code{--force}. With \code{--force} and $r$ 5\,\% too large, a checkerboard pattern grows from the corners (\code{results/unstable.png}).
+\item Practical cost: $\Delta t \le h^2/(4\alpha)$, so doubling $N$ means $4\times$ more steps and $4\times$ more nodes: $16\times$ the work.
+\end{itemize}
+
+\textbf{How $\Delta t$ is chosen.} With \code{--steps S}: $\Delta t = r h^2$. With \code{--T}: $\text{steps} = \lceil T/(r h^2)\rceil$ and $\Delta t = T/\text{steps}$, so we land exactly on $T$ and the $r$ actually used never exceeds the requested $r$.
+
+\textbf{Test cases}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l l X l@{}}
+\toprule
+Case & Start & Edges & Used for \\
+\midrule
+\code{1} & $u = 0$ & all four edges at 1 & demo, correctness checks \\
+\code{2} & $u = 0$ & top and bottom at 1 (corners included), left and right at 0 & performance runs, demo \\
+\code{V} & $\sin\pi x \sin\pi y$ & all edges at 0 & verification \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Test V has the exact solution $u = \sin(\pi x)\sin(\pi y)\,e^{-2\pi^2 t}$: $\sin\pi x\sin\pi y$ is an eigenfunction of the Laplacian with eigenvalue $-2\pi^2$, so it just decays with time.
+
+\textbf{Convergence study} (\code{scripts/convergence.py}: test V, $r = 0.2$, $T = 0.05$, serial). The observed order is
+\[
+p = \log_2\frac{e_N}{e_{2N}}.
+\]
+
+\begin{center}
+\begin{tabular}{@{}r l r l l l@{}}
+\toprule
+$N$ & $h$ & Steps & Max error & $L_2$ error & Order $p$ \\
+\midrule
+16 & 0.0625 & 64 & $1.663\times10^{-3}$ & $8.317\times10^{-4}$ & -- \\
+32 & 0.03125 & 256 & $4.142\times10^{-4}$ & $2.071\times10^{-4}$ & 2.006 \\
+64 & 0.015625 & 1024 & $1.034\times10^{-4}$ & $5.172\times10^{-5}$ & 2.001 \\
+128 & 0.0078125 & 4096 & $2.585\times10^{-5}$ & $1.293\times10^{-5}$ & 2.000 \\
+256 & 0.00390625 & 16384 & $6.463\times10^{-6}$ & $3.232\times10^{-6}$ & 2.000 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Each row has $4\times$ the steps of the one before, because $\Delta t \propto h^2$. The max and $L_2$ errors give the same order.
+
+% ---------------------------------------------------------------------------
+\section{The code}
+
+One C++17 program (\code{build/heat}) runs serial, strips or blocks (\code{--decomp}). All three call the same \code{stencil()} function in the same order, which is why their outputs are bit-identical.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l r X@{}}
+\toprule
+File & Lines & What it does \\
+\midrule
+\code{src/common.hpp} & 95 & \code{Params}, \code{idx()}, \code{stencil()}, \code{R\_MAX = 0.25}, \code{Snapshots}, \code{Timing} \\
+\code{src/field.cpp} & 55 & boundary and initial values for cases 1, 2, V; exact solution of V \\
+\code{src/serial.cpp} & 54 & the reference time loop \\
+\code{src/strips.cpp} & 151 & 1D strips: row split, 2 \code{MPI\_Sendrecv}, \code{MPI\_Gatherv} \\
+\code{src/blocks.cpp} & 197 & 2D blocks: Cartesian grid, 4 \code{MPI\_Sendrecv}, column datatype \\
+\code{src/main.cpp} & 306 & options, stability check, $\Delta t$, output file, error vs.\ exact, timing line \\
+\code{scripts/} & -- & checks, convergence, ping-pong fit, performance runs and model, demo \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Memory layout.} The field is a row-major array: $\code{idx}(i, j, n_x) = j\,n_x + i$, with $i$ ($x$) varying fastest. A row of constant $y$ is contiguous in memory, and a column is not. That single fact explains why strips send rows directly while blocks need a datatype for columns.
+
+\textbf{The stencil.} $\code{stencil}(c, w, e, s, n, r) = c + r\,(w + e + s + n - 4c)$: 7 floating-point operations per node. Two arrays, \code{u\_old} and \code{u\_new}, hold the two time levels; after each step \code{std::swap} exchanges them (a pointer swap, no copy).
+
+\subsection*{Indexing and the stencil (\code{src/common.hpp})}
+\begin{lstlisting}
+constexpr double R_MAX = 0.25;   // stability limit r <= 1/4
+
+// node (i, j) in a row-major array whose rows have nx entries; i varies fastest
+inline std::size_t idx(int i, int j, int nx)
+{
+    return static_cast<std::size_t>(j) * static_cast<std::size_t>(nx)
+         + static_cast<std::size_t>(i);
+}
+
+// c = u(i,j), w = u(i-1,j), e = u(i+1,j), s = u(i,j-1), n = u(i,j+1)
+inline double stencil(double c, double w, double e, double s, double n, double r)
+{
+    return c + r * (w + e + s + n - 4.0 * c);
+}
+\end{lstlisting}
+\begin{itemize}
+\item \code{inline} in a header: every file uses the very same function, so the compiler generates the same arithmetic everywhere.
+\item The order $w + e + s + n$ is fixed. Floating-point addition is not associative, so changing the order would change the last bit.
+\item \code{size\_t} casts: at $N = 8192$ the array has 67 million entries; the product $j\,n_x$ must not overflow an \code{int}.
+\end{itemize}
+
+\subsection*{Serial time loop (\code{src/serial.cpp})}
+\begin{lstlisting}
+for (long n = 0; n < p.steps; ++n) {
+    for (int j = 1; j < N; ++j) {
+        for (int i = 1; i < N; ++i) {
+            u_new[idx(i, j, nx)] = stencil(u_old[idx(i, j, nx)],
+                                           u_old[idx(i - 1, j, nx)],
+                                           u_old[idx(i + 1, j, nx)],
+                                           u_old[idx(i, j - 1, nx)],
+                                           u_old[idx(i, j + 1, nx)], r);
+        }
+    }
+    std::swap(u_old, u_new);            // swap the two levels, no copy
+}
+\end{lstlisting}
+The inner loop runs over $i$, the contiguous direction, so memory is read in order (cache-friendly). Edges ($i$ or $j = 0$ or $N$) are never written, so the boundary values stay fixed in both arrays.
+
+\subsection*{Stability check and time step (\code{src/main.cpp})}
+\begin{lstlisting}
+if (p.r > R_MAX && !p.force) { /* error: r is unstable, use a smaller --r */ }
+
+p.h = 1.0 / p.N;
+const double h2 = p.h * p.h;
+if (p.steps >= 0) {
+    p.dt = p.r * h2;                                   // --steps given
+} else {
+    p.steps = static_cast<long>(std::ceil(p.T / (p.r * h2) - 1e-9));
+    if (p.steps < 1) p.steps = 1;
+    p.dt = p.T / static_cast<double>(p.steps);         // --T given: land exactly on T
+}
+p.r_eff = p.dt / h2;                                   // r actually used, <= requested r
+\end{lstlisting}
+The \code{- 1e-9} stops rounding (64.000000001) from adding an extra step.
+
+\subsection{Strips (\code{src/strips.cpp})}
+\begin{enumerate}
+\item \textbf{Who owns what.} \code{strip\_rows(N, P, rank, first, count)} splits the $N-1$ interior rows. Base $= \lfloor (N-1)/P \rfloor$, and the first $(N-1) \bmod P$ ranks get one extra row. Example: $N = 12$, $P = 4$ gives 11 rows split 3, 3, 3, 2. Rank 0 is the bottom strip.
+\item \textbf{Local array.} Each rank stores its \code{nloc} rows plus one ghost row below and one above: $(n_{loc}+2)$ rows of $N+1$ values. On ranks 0 and $P-1$ the outer ghost row is the plate's edge and never changes.
+\item \textbf{Neighbours.} \code{up = rank+1}, \code{down = rank-1}, or \code{MPI\_PROC\_NULL} at the plate edges. A send to or receive from \code{MPI\_PROC\_NULL} does nothing, so every rank runs the same code with no if-statements.
+\item \textbf{Halo exchange, two shifts per step} (figure below). Each row is one message of $N+1$ doubles straight from the array.
+\item \textbf{Update} the owned rows with \code{stencil()}, then swap.
+\end{enumerate}
+
+\begin{center}
+\includegraphics[width=0.85\linewidth]{strips_halo.png}
+\end{center}
+
+\textbf{Why \code{MPI\_Sendrecv}?} With plain blocking \code{MPI\_Send} then \code{MPI\_Recv}, every rank could sit in its send waiting for a receive that never starts: a deadlock for large messages. \code{MPI\_Sendrecv} does both at once and lets MPI pair them up, and a shift (everyone sends up at the same time) keeps all ranks in step.
+
+\textbf{Code: who owns which rows}
+\begin{lstlisting}
+void strip_rows(int N, int P, int rank, int& first_row, int& row_count)
+{
+    const int M = N - 1;                    // interior rows
+    const int base = M / P;
+    const int extra = M % P;                // the first `extra` ranks get one more row
+    row_count = base + (rank < extra ? 1 : 0);
+    first_row = 1 + rank * base + std::min(rank, extra);
+}
+\end{lstlisting}
+Worked example, $N = 12$, $P = 4$: $M = 11$, base $= 2$, extra $= 3$. Ranks 0--2 get 3 rows, rank 3 gets 2. First rows: 1, 4, 7, 10. The \code{min(rank, extra)} adds the extra rows of the ranks below.
+
+\textbf{Code: neighbours and the halo exchange}
+\begin{lstlisting}
+const int up   = (rank + 1 < P) ? rank + 1 : MPI_PROC_NULL;   // owns the rows above
+const int down = (rank > 0)     ? rank - 1 : MPI_PROC_NULL;   // owns the rows below
+
+// 1) send my top owned row (k = nloc) up, receive my bottom ghost row (k = 0) from below
+MPI_Sendrecv(&u_old[idx(0, nloc, nx)], nx, MPI_DOUBLE, up, 0,
+             &u_old[idx(0, 0, nx)],    nx, MPI_DOUBLE, down, 0,
+             MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+// 2) send my bottom owned row (k = 1) down, receive my top ghost row (k = nloc+1) from above
+MPI_Sendrecv(&u_old[idx(0, 1, nx)],        nx, MPI_DOUBLE, down, 1,
+             &u_old[idx(0, nloc + 1, nx)], nx, MPI_DOUBLE, up, 1,
+             MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+\end{lstlisting}
+\begin{itemize}
+\item \code{nx = N + 1} doubles per message: a whole row, boundary columns included.
+\item \code{\&u\_old[idx(0, k, nx)]} is the start of local row $k$; rows are contiguous, so no copying or datatype is needed.
+\item Tags 0 and 1 keep the two shifts apart.
+\item After the exchange, the update loop is the serial loop over $k = 1..n_{loc}$, then \code{std::swap(u\_old, u\_new)}.
+\end{itemize}
+
+\textbf{Code: gathering the strips} (inside \code{assemble})
+\begin{lstlisting}
+// on rank 0, for each rank q: counts[q] = nq * nx; displs[q] = jq * nx;
+MPI_Gatherv(&u_old[idx(0, 1, nx)], nloc * nx, MPI_DOUBLE,
+            rank == 0 ? full.data() : nullptr, counts.data(), displs.data(), MPI_DOUBLE,
+            0, MPI_COMM_WORLD);
+\end{lstlisting}
+\code{Gatherv} (not \code{Gather}) because strips can have different sizes. The displacement $j_q\,n_x$ puts each strip exactly at its global row.
+
+\subsection{Blocks (\code{src/blocks.cpp})}
+\begin{enumerate}
+\item \textbf{Process grid.} \code{MPI\_Dims\_create(P, 2, dims)} picks the most square $P_y \times P_x$ with $P_y \ge P_x$: $P = 4 \to 2\times2$, $P = 6 \to 3\times2$, $P = 8 \to 4\times2$.
+\item \textbf{Cartesian communicator.} \code{MPI\_Cart\_create(..., periods = \{0,0\}, reorder = 0)}. Non-periodic, so the plate edges get \code{MPI\_PROC\_NULL}. No reorder, so rank 0 stays rank 0 (it writes the output on heat-mac).
+\item \textbf{Neighbours.} \code{MPI\_Cart\_shift(cart, 0, 1, \&down, \&up)} for $y$ and \code{MPI\_Cart\_shift(cart, 1, 1, \&left, \&right)} for $x$.
+\item \textbf{My block.} The same \code{strip\_rows()} rule is used twice: once for the rows over $P_y$, once for the columns over $P_x$. The local array is $(n_y+2)\times(n_x+2)$, with a ghost layer on all four sides.
+\item \textbf{Columns as a datatype.} \code{MPI\_Type\_vector(ny, 1, nx+2, MPI\_DOUBLE)}: $n_y$ blocks of 1 double, $n_x+2$ apart. MPI sends the column straight from the array, with no manual packing.
+\item \textbf{Four \code{MPI\_Sendrecv} per step:} rows up, rows down, column right, column left.
+\item \textbf{Corners are never exchanged} because the 5-point stencil never reads a diagonal neighbour.
+\end{enumerate}
+
+\begin{center}
+\includegraphics[width=0.95\linewidth]{decomposition.png}
+\end{center}
+
+\textbf{Code: the process grid and neighbours}
+\begin{lstlisting}
+int dims[2] = {0, 0};
+MPI_Dims_create(P, 2, dims);            // dims[0] >= dims[1]; P = 8 -> 4 x 2
+int periods[2] = {0, 0};                // non-periodic: plate edges are MPI_PROC_NULL
+MPI_Comm cart;
+MPI_Cart_create(MPI_COMM_WORLD, 2, dims, periods, 0 /* no reorder */, &cart);
+
+MPI_Comm_rank(cart, &rank);
+MPI_Cart_coords(cart, rank, 2, coords); // coords[0] = process row (y), coords[1] = column (x)
+MPI_Cart_shift(cart, 0, 1, &down, &up);     // y direction
+MPI_Cart_shift(cart, 1, 1, &left, &right);  // x direction
+
+strip_rows(N, Py, coords[0], j0, ny);   // my interior rows
+strip_rows(N, Px, coords[1], i0, nx);   // my interior columns
+const int lx = nx + 2;                  // local row length, ghost columns included
+\end{lstlisting}
+\code{MPI\_Cart\_shift(cart, dim, 1, \&src, \&dst)} returns the neighbour one step down and one step up along \code{dim}, or \code{MPI\_PROC\_NULL} past the edge. Reusing \code{strip\_rows} for both directions means the blocks split is exactly the strips rule applied twice.
+
+\textbf{Code: the column datatype}
+\begin{lstlisting}
+MPI_Datatype column;
+MPI_Type_vector(ny, 1, lx, MPI_DOUBLE, &column);  // ny blocks of 1 double, lx apart
+MPI_Type_commit(&column);
+\end{lstlisting}
+A column of the local block is $n_y$ values, each one local row ($l_x = n_x+2$ doubles) apart in memory. The vector type describes that stride, so MPI reads the column straight from the array. It is committed once and freed at the end (\code{MPI\_Type\_free}).
+
+\textbf{Code: the four-way halo exchange}
+\begin{lstlisting}
+// rows: my top owned row up / bottom ghost row from below
+MPI_Sendrecv(&u_old[idx(1, ny, lx)], nx, MPI_DOUBLE, up, 0,
+             &u_old[idx(1, 0, lx)], nx, MPI_DOUBLE, down, 0, cart, MPI_STATUS_IGNORE);
+//       my bottom owned row down / top ghost row from above
+MPI_Sendrecv(&u_old[idx(1, 1, lx)], nx, MPI_DOUBLE, down, 1,
+             &u_old[idx(1, ny + 1, lx)], nx, MPI_DOUBLE, up, 1, cart, MPI_STATUS_IGNORE);
+// columns: my rightmost owned column right / left ghost column from the left
+MPI_Sendrecv(&u_old[idx(nx, 1, lx)], 1, column, right, 2,
+             &u_old[idx(0, 1, lx)], 1, column, left, 2, cart, MPI_STATUS_IGNORE);
+//          my leftmost owned column left / right ghost column from the right
+MPI_Sendrecv(&u_old[idx(1, 1, lx)], 1, column, left, 3,
+             &u_old[idx(nx + 1, 1, lx)], 1, column, right, 3, cart, MPI_STATUS_IGNORE);
+\end{lstlisting}
+\begin{itemize}
+\item Rows start at local column 1 and send only $n_x$ values: the corners (columns 0 and $n_x+1$) are left out because the stencil never reads them.
+\item Columns are sent as \code{1} element of type \code{column}, starting at local row 1.
+\item The update loop then runs $k = 1..n_y$, $a = 1..n_x$ with the same \code{stencil()} call, and swaps.
+\end{itemize}
+
+\textbf{Strips vs.\ blocks in one line:} strips send 2 messages of $N$ values; blocks send 4 messages of about $N/\sqrt{P}$ values. Fewer messages win when latency dominates (small $N$). Fewer bytes win when bandwidth dominates (large $N$).
+
+\subsection{Gathering, timing, output}
+\begin{itemize}
+\item \textbf{Gather.} Strips: the owned rows are contiguous in the global array too, so \code{MPI\_Gatherv} drops them straight into place on rank 0. Blocks: a block is not contiguous globally, so each rank packs its block, rank 0 gathers all packs and copies each to its place.
+\item \textbf{Timing.} \code{MPI\_Barrier}, then \code{MPI\_Wtime} around the exchange (comm) and the update (comp) on every rank. The reported times are the \textbf{maximum over ranks} (\code{MPI\_Reduce} with \code{MPI\_MAX}), because the slowest rank sets the run time. Snapshot time for the demo is subtracted.
+\item \textbf{Careful: comm time includes waiting.} A fast rank that waits in \code{MPI\_Sendrecv} for a slow neighbour counts that wait as comm. So the slow heat-win1 VM inflates everyone's comm share.
+\item \textbf{Output line.} One line with decomp, $P$, $P_y\times P_x$, case, $N$, steps, $r$, $\Delta t$, $T$, $t_{total}$, $t_{comp}$, $t_{comm}$, the hosts used, and for test V the max and $L_2$ errors.
+\end{itemize}
+
+\textbf{Code: timing and the maximum over ranks} (both \code{strips.cpp} and \code{blocks.cpp})
+\begin{lstlisting}
+MPI_Barrier(cart);                       // start together
+const double t_start = MPI_Wtime();
+for (long s = 0; s < p.steps; ++s) {
+    const double t0 = MPI_Wtime();
+    /* halo exchange */
+    const double t1 = MPI_Wtime();
+    /* stencil update + swap */
+    const double t2 = MPI_Wtime();
+    t_comm += t1 - t0;
+    t_comp += t2 - t1;
+}
+const double t_total = MPI_Wtime() - t_start - snap.seconds;
+
+const double mine[3] = {t_total, t_comp, t_comm};
+double worst[3] = {0.0, 0.0, 0.0};
+MPI_Reduce(mine, worst, 3, MPI_DOUBLE, MPI_MAX, 0, cart);   // rank 0 gets the maxima
+\end{lstlisting}
+The three maxima can come from different ranks: the slowest computer has the largest $t_{comp}$, and its neighbours the largest $t_{comm}$ (they wait for it).
+
+\subsection{Why parallel = serial, bit for bit}
+\begin{enumerate}
+\item Every version calls the same \code{stencil()} with the same operand order, so each node gets exactly the same rounding.
+\item Ghost values are exact copies of the neighbour's values (MPI copies bytes, no conversion).
+\item \code{-ffp-contract=off} stops the compiler from fusing $a\cdot b + c$ into one FMA instruction. ARM compilers do that by default and x86 ones may not, which would change the last bit of results.
+\item Checked with \code{scripts/check\_decomp.sh}: 6 values of $N$ (8, 9, 17, 64, 101, 256) $\times$ 4 values of $P$ (1--4) $\times$ 3 cases $=$ 72 runs per decomposition, each compared with the serial file using \code{cmp}. $N = 9$ and 101 make uneven strips on purpose. All 72/72 passed for strips and blocks, on one VM and across the ARM + x86 cluster. A deliberately broken halo exchange makes the check fail on differences as small as $10^{-11}$.
+\end{enumerate}
+
+% ---------------------------------------------------------------------------
+\section{Performance}
+
+Inside one VM the code scales well (up to $3.2\times$ on 4 cores). Across VMs, 1.4--3.3\,ms of latency per message swamps the computation. Only $N \approx 8192$ with blocks beats one process: $1.43\times$ at best.
+
+\subsection{What one node can do (memory bandwidth)}
+
+Each node update reads \code{u\_old} and writes \code{u\_new}: at least \textbf{16 bytes per node} (the 4 neighbours come from cache). It does only 7 flops, so the stencil is \textbf{memory-bound}: speed is set by memory bandwidth, not by the CPU. Lower bound:
+\[
+\tau \;\ge\; \frac{16\ \text{B}}{\text{bandwidth}}, \qquad T_{\text{step}} \;\ge\; \frac{16\,(N-1)^2}{\text{bandwidth}}.
+\]
+With write-allocate the CPU also reads \code{u\_new} before writing it, which makes 24\,B and raises the bound $1.5\times$. Bandwidth was measured inside each VM with \code{membw.cpp} (STREAM-style copy and triad, 20 million doubles, OpenMP).
+
+{\small
+\begin{tabularx}{\linewidth}{@{}l >{\raggedright\arraybackslash}p{1.9cm} >{\raggedright\arraybackslash}p{1.6cm} >{\raggedright\arraybackslash}p{1.7cm} >{\raggedright\arraybackslash}p{1.8cm} >{\raggedright\arraybackslash}p{1.6cm} >{\raggedright\arraybackslash}X@{}}
+\toprule
+VM & Triad, 1 core / all (GB/s) & Best $\tau$ (16\,B, 1 core) & Measured $\tau$ & Best step, $N = 8192$ & Measured serial step & Bound reached \\
+\midrule
+heat-mac & 100 / 115 & 0.16\,ns & 0.50\,ns & 11\,ms & 33.3\,ms & $\sim$30\,\%: compute-bound \\
+heat-win2 & 43 / 62 & 0.37\,ns & 0.52--0.59\,ns & 25\,ms & 39.9\,ms & $\sim$65--70\,\% \\
+heat-win1 & 19 / 27 & 0.84\,ns & 0.75--1.12\,ns & 57\,ms & 68.4\,ms & $\sim$80--85\,\%: memory-bound \\
+\bottomrule
+\end{tabularx}}
+
+$N = 8192$ has $8191^2 \approx 67$ million interior nodes. All 4 cores of heat-mac: $67\,\text{M} \times 16\,\text{B} / 115\,\text{GB/s} \approx \mathbf{9\,ms}$; measured 12.3\,ms with 4 processes. heat-win1 is about twice as slow per node as the others, so in a mixed run \textbf{everybody waits for heat-win1}.
+
+\subsection{What the network can do (ping-pong)}
+
+\code{pingpong.cpp} bounces messages of growing size $m$ between two ranks. \code{scripts/fit\_pingpong.py} fits $t(m) = t_s + m\,t_w$ by least squares: $t_s$ (latency) is the intercept, $1/t_w$ (bandwidth) the slope. Values in section 2: 1.4--3.3\,ms and 21--69\,MB/s between VMs, against 3\,\textmu s and 7--12\,GB/s inside one VM.
+
+\subsection{The performance model (Task 8.2)}
+\begin{equation}
+T_{\text{step}} = W_{\max}\,\tau_{\text{slowest}} + \sum_{\text{messages}} \bigl(t_s + 8m\,t_w\bigr)_{\text{slowest link}}, \qquad S = \frac{T_{\text{serial}}}{T_{\text{step}}}, \qquad E = \frac{S}{P}
+\end{equation}
+\begin{itemize}
+\item $W_{\max}$: interior nodes of the largest strip or block. $\tau_{\text{slowest}}$: measured per-node time of the slowest VM taking part.
+\item Messages per step: strips 2 of $N+1$ doubles; blocks 2 rows of $n_x$ and 2 columns of $n_y$ doubles. Each costs $t_s + 8m\,t_w$ on the slowest link used.
+\item No fitted parameters: everything comes from the baseline runs and the ping-pong fit.
+\end{itemize}
+
+\textbf{Worked example (do this one by hand): strips, $N = 8192$, $P = 8$ over 3 VMs}
+\begin{enumerate}
+\item Compute: $8192^2/8 \approx 8.4$\,M nodes $\times$ 1.02\,ns (heat-win1) $\approx \mathbf{8.6\,ms}$.
+\item One message: 8193 doubles $= 65.5$\,kB. On mac--win1: $3.28\,\text{ms} + 65.5\,\text{kB}/21.4\,\text{MB/s}\,(3.06\,\text{ms}) \approx 6.3$\,ms. Two messages $\approx \mathbf{12.7\,ms}$.
+\item $T_{\text{step}} \approx 21.3$\,ms (the script gives 21.2). Serial step 33.3\,ms, so $S \approx \mathbf{1.57}$.
+\item Measured: 44.8\,ms per step, $S = \mathbf{0.75}$. Communication is twice the model.
+\end{enumerate}
+The same sum for blocks ($4\times2$ grid: rows of $\sim$4096, columns of $\sim$2048 doubles) gives 26.3\,ms and $S = 1.27$. Measured: 25.1\,ms and $\mathbf{S = 1.38}$, close to the model.
+
+\textbf{Communication vs.\ computation per step.} Compute shrinks as $N^2/P$; strips messages grow only as $N$:
+\[
+\frac{T_{\text{comm}}}{T_{\text{comp}}} \approx \frac{2\,(t_s + 8N\,t_w)}{(N^2/P)\,\tau} \;\xrightarrow{\;N\to\infty\;}\; 0 .
+\]
+So the larger $N$, the better the ratio: that is why only the largest grid crosses 1.
+
+\subsection{Measured results}
+
+363 runs (\code{scripts/perf\_runs.py}): case 2, 500 steps, $r = 0.24$, medians of 3. Speed-up for 8 processes on the 3 VMs (\code{--map-by slot}), measured / model:
+
+\begin{center}
+\begin{tabular}{@{}r l l l@{}}
+\toprule
+$N$ & Strips & Blocks & Time communicating \\
+\midrule
+512 & 0.018 / 0.021 & 0.013 / 0.011 & 99.6--99.9\,\% \\
+2048 & 0.18 / 0.25 & 0.19 / 0.15 & 97--98\,\% \\
+8192 & 0.75 / 1.57 & 1.38 / 1.27 & 78--88\,\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\includegraphics[width=0.8\linewidth]{speedup_vs_model.png}
+\end{center}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+Configuration & Best speed-up \\
+\midrule
+One VM, 4 processes (heat-mac) & 2.78 ($N = 512$), 3.18 ($N = 2048$), 2.71 ($N = 8192$), strips \\
+Across VMs, $N = 8192$ & 1.43 (blocks, $P = 6$, slot), 1.38 (blocks, $P = 8$, slot) \\
+Across VMs, $N \le 2048$ & at most 0.21: always slower than one process \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Crossover (where distributing pays off).} The model's smallest $N$ with $S > 1$ over the 3 VMs is $N \approx 8192$ (strips and blocks at $P = 8$; blocks $P = 4$ by node needs 16384). Mac + win1 alone ($P = 2$) never pays off. Inside one VM it pays off from $N = 256$. The measurements agree: only $N = 8192$ crosses 1.
+
+\subsection{Why the model misses, and the lessons}
+\begin{itemize}
+\item \textbf{Placement matters.} \code{--map-by slot} fills a VM before moving on (ranks 0--3 on heat-mac, 4--5 heat-win1, 6--7 heat-win2), so most neighbours share a machine. \code{--map-by node} deals ranks round-robin, so almost every boundary crosses the network. Slot is faster.
+\item \textbf{The model sums messages one after the other on the slowest link.} In reality several ranks send at the same time over the same Wi-Fi and Tailscale path, and they share its bandwidth. At large $N$ the run time follows the \textbf{total bytes crossing machines}. Blocks send about 40\,\% fewer of them and run 37--45\,\% faster than strips, while the model predicted the opposite.
+\item \textbf{Small $N$ is latency-bound} (strips win: 2 messages instead of 4). \textbf{Large $N$ is bandwidth-bound} (blocks win: fewer bytes).
+\item \textbf{Comm time includes waiting} for heat-win1, which is twice as slow.
+\item \textbf{Real cluster} ($t_s = 1$\,\textmu s, 10\,GB/s, same CPUs): the model predicts $S \approx 5.4 / 3.7 / 3.9$ at $P = 8$ for $N = 512 / 2048 / 8192$, then the slow-node ceiling $8 \times 0.50/1.02 \approx 3.9$.
+\end{itemize}
+
+\textbf{Weak scaling} (\code{results/perf/weak.csv}): $N$ grows with $\sqrt{P}$ from 1024 at $P = 1$ (same nodes per process). Over the 3 VMs, 94--97\,\% of the time is communication, so weak efficiency is 0.03--0.05: it collapses as soon as a second machine joins.
+
+% ---------------------------------------------------------------------------
+\section{Running things (and the live demo)}
+
+Everything runs on heat-mac as user \code{mpi}, from \code{\textasciitilde/heat}, with heat-mac first in \code{\textasciitilde/hosts}. Rehearse the demo once tonight on the real cluster.
+
+\textbf{Start-up checklist before the exam}
+\begin{enumerate}
+\item Start the three VMs: \code{multipass start heat-mac} (and heat-win1, heat-win2 on the Windows machines).
+\item Check Tailscale on each: \code{tailscale status}, then \code{tailscale ping heat-win1} from heat-mac. It must say \code{via <LAN address>} (direct), not \code{via DERP}.
+\item On heat-mac: \code{su - mpi}, \code{cd \textasciitilde/heat}; make sure all VMs have the same commit: \code{git pull \&\& cmake --build build} on each.
+\item Smoke test: \code{mpirun --hostfile \textasciitilde/hosts -np 8 \$TS hostname} must print all three names.
+\end{enumerate}
+Here \code{\$TS} holds the three MCA flags for Tailscale; set it once per shell:
+\begin{lstlisting}[style=sh]
+TS="--mca oob_tcp_if_include tailscale0 --mca btl_tcp_if_include tailscale0 --mca btl tcp,self"
+\end{lstlisting}
+
+\textbf{Commands}
+\begin{lstlisting}[style=sh]
+# build (on every VM)
+cmake -S . -B build && cmake --build build
+# serial run
+./build/heat --case 2 --N 512 --r 0.24 --steps 500 --out u.bin
+# cluster run (TS = the three --mca tailscale0 options above)
+mpirun --hostfile ~/hosts -np 8 $TS ./build/heat --decomp blocks \
+       --case 2 --N 2048 --r 0.24 --steps 500
+# refused: prints the r <= 1/4 error
+./build/heat --case 1 --N 64 --r 0.3 --T 0.1
+# convergence study
+python3 scripts/convergence.py
+# bit-identical checks: one VM, then across the cluster
+scripts/check_decomp.sh strips          # and: blocks
+MPIRUN="mpirun --hostfile ~/hosts --map-by node $TS" scripts/check_decomp.sh strips
+# ping-pong between two VMs, then the fit
+mpirun --host heat-mac:1,heat-win1:1 -np 2 $TS ./pingpong > results/pp_mac_win1.csv
+python3 scripts/fit_pingpong.py results/pp_*.csv
+# performance study (about 1 h, resumable), then the analysis and model
+python3 scripts/perf_runs.py && python3 scripts/perf_analyze.py
+# memory bandwidth
+g++ -O2 -fopenmp -o membw membw.cpp && ./membw
+# live demo
+scripts/demo.sh
+\end{lstlisting}
+
+\textbf{The live demo (\code{scripts/demo.sh})}
+\begin{itemize}
+\item Defaults: cases 1 and 2, $N = 128$, $T = 0.1$, $P = 8$, strips, \code{--map-by node}, 60 frames. Options: \code{--N --T --P --decomp --map --frames --cases --no-serve --port}.
+\item For each case it: (1) runs the solver on the cluster with \code{--snap}, saving 60 snapshots of the field; (2) reruns it on 1 process; (3) compares the two output files with \code{cmp} (bit-identical); (4) draws the plate as a heat map in the terminal.
+\item Then it serves \code{demo/} on port 8000. Open the printed \code{http://<address>:8000/} on the Mac for the \textbf{3D WebGL view} (three.js, bundled, no internet needed): the plate is a surface whose height and colour are the temperature, animated over the 60 frames, next to the run's processes, machines, times, communication share and the bit-identical check.
+\item Expected: case 1 at $N = 128$ with 8 processes takes about \textbf{52\,s on the cluster against 0.06\,s on one process}, with 99.96--99.98\,\% of the time communicating. That is the point of the demo, not a failure: at $N = 128$ each step computes for microseconds and waits milliseconds for the network.
+\item Backup if the network fails: \code{cd demo \&\& python3 -m http.server 8000} shows the last saved run.
+\end{itemize}
+
+\textbf{What to say during the demo.} ``The cluster ran 6827 time steps. Each step needs a halo exchange over Wi-Fi at about 2\,ms, so the run takes 52\,s, while one process needs 0.06\,s. The final field is bit-identical to the serial one: the check mark comes from \code{cmp}.''
+
+% ---------------------------------------------------------------------------
+\section{Likely exam questions, with short answers}\label{sec:questions}
+
+Practise answering these out loud in two or three sentences each. Every member should be able to answer every question, not just their own slide.
+
+\subsection*{Numerics}
+
+\q{Derive the update rule.} Forward difference in time, central differences in $x$ and $y$, solve for $u^{n+1}$: $u \leftarrow u + r\,(u_W + u_E + u_S + u_N - 4u)$ with $r = \alpha\Delta t/h^2$.
+
+\q{Why $r \le 1/4$?} Von Neumann: a Fourier mode is multiplied by $G = 1 - 4r(\sin^2\frac{\theta}{2} + \sin^2\frac{\varphi}{2})$ each step. The worst mode is the checkerboard ($\theta = \varphi = \pi$), where $G = 1 - 8r$. $|G| \le 1$ needs $r \le 1/4$.
+
+\q{Why is it 1/2 in 1D but 1/4 in 2D?} In 1D, $G = 1 - 4r\sin^2\frac{\theta}{2} \ge -1$ gives $r \le 1/2$. In 2D both directions add a term, so the worst case is twice as negative.
+
+\q{What happens if $r$ is too large?} The checkerboard mode grows by $|1 - 8r| > 1$ per step. We showed it with \code{--force}, $r$ 5\,\% above the limit: a $\pm$ pattern grows from the corners until the numbers explode. The program refuses such $r$ by default.
+
+\q{Why does the error fall as $h^2$ when the scheme is only first order in time?} We keep $r$ fixed, so $\Delta t = r h^2/\alpha$. The $O(\Delta t)$ term is then also $O(h^2)$.
+
+\q{How did you prove convergence?} Test V has an exact solution. We ran $N = 16 \to 256$ at $r = 0.2$, $T = 0.05$ and computed $p = \log_2(e_N/e_{2N})$: 2.006, 2.001, 2.000, 2.000.
+
+\q{Why is $\sin(\pi x)\sin(\pi y)\,e^{-2\pi^2 t}$ a solution?} Its Laplacian is $-2\pi^2$ times itself, and its time derivative is also $-2\pi^2$ times itself ($\alpha = 1$). It is also 0 on every edge.
+
+\q{What is the cost of refining the grid?} Doubling $N$ gives $4\times$ the nodes and, because $\Delta t \propto h^2$, $4\times$ the steps: $16\times$ the work for the same $T$. This is the main weakness of explicit schemes.
+
+\subsection*{Parallelisation and MPI}
+
+\q{What is a ghost layer and why one layer?} A copy of the neighbour's boundary row or column, stored next to my own nodes so the stencil can read it locally. The 5-point stencil reaches one node away, so one layer is enough.
+
+\q{Why \code{MPI\_Sendrecv} instead of \code{MPI\_Send} + \code{MPI\_Recv}?} If every rank first sends and the messages are large, all sends can block waiting for receives that never start: deadlock. \code{MPI\_Sendrecv} posts both at once and MPI pairs them.
+
+\q{What is \code{MPI\_PROC\_NULL} for?} At the plate's edges a rank has no neighbour. Sending to or receiving from \code{MPI\_PROC\_NULL} does nothing, so edge ranks run the same code with no special cases.
+
+\q{How do you split $N-1$ rows that don't divide by $P$?} Base $= \lfloor (N-1)/P\rfloor$ rows each, and the first $(N-1) \bmod P$ ranks get one more. Sizes differ by at most one row. The checks use $N = 9$ and 101 on purpose to test uneven splits.
+
+\q{Why do columns need \code{MPI\_Type\_vector} and rows don't?} The array is row-major: a row is contiguous, but the values of a column are one row length ($n_x+2$) apart. \code{MPI\_Type\_vector(ny, 1, nx+2, MPI\_DOUBLE)} describes that stride, so MPI sends the column without manual packing.
+
+\q{Why are corner ghosts not exchanged?} The 5-point stencil uses only N, S, E and W. A 9-point stencil would need them.
+
+\q{What do \code{MPI\_Dims\_create} and \code{MPI\_Cart\_create} do?} \code{Dims\_create} picks the most square process grid ($8 \to 4\times2$). \code{Cart\_create} builds a communicator with that grid topology; \code{Cart\_shift} then returns the neighbours. We use non-periodic (plate edges get \code{MPI\_PROC\_NULL}) and no reorder (rank 0 stays on heat-mac).
+
+\q{Strips or blocks: which is better?} It depends on what dominates. Strips send 2 messages of $N$ values; blocks send 4 messages of about $N/\sqrt{P}$. With high latency and small $N$, fewer messages win (strips). With large $N$, fewer bytes win (blocks). On our cluster: strips win at $N \le 2048$, blocks at 8192.
+
+\q{How do you know the parallel result is correct?} It is bit-identical to the serial file: 72/72 runs for each decomposition, checked with \code{cmp}, on one VM and on the mixed ARM + x86 cluster. A deliberately broken halo exchange makes the check fail on differences as small as $10^{-11}$.
+
+\q{How can results be bit-identical across ARM and x86?} The same \code{stencil()} is called in the same operand order everywhere, ghost values are exact byte copies, and \code{-ffp-contract=off} stops the compiler from fusing multiply-adds (which ARM compilers do by default).
+
+\q{How do you measure time?} Barrier, then \code{MPI\_Wtime} around the exchange (comm) and the update (comp) on each rank. We report the maximum over ranks (\code{MPI\_Reduce} with \code{MPI\_MAX}), because the slowest rank decides the run time.
+
+\subsection*{Performance}
+
+\q{Is the stencil compute-bound or memory-bound?} Memory-bound: 7 flops per node against at least 16 bytes of memory traffic. heat-win1 reaches about 80--85\,\% of its memory-bandwidth bound, heat-mac only about 30\,\%.
+
+\q{What is the best possible time per step on one node?} 16 bytes per node divided by the bandwidth. At $N = 8192$ (67\,M nodes): about 11\,ms on one core of heat-mac, 9\,ms on its 4 cores (115\,GB/s). Measured: 33\,ms on one core, 12\,ms on 4.
+
+\q{How did you measure latency and bandwidth?} MPI ping-pong between two ranks with growing message sizes, then a least-squares fit of $t(m) = t_s + m\,t_w$.
+
+\q{Explain your performance model.} $T_{\text{step}}$ = largest block $\times$ per-node time of the slowest VM + sum over messages of $(t_s + 8m\,t_w)$ on the slowest link. All inputs are measured; nothing is fitted to the speed-up data.
+
+\q{Where does distributing pay off?} Across our VMs, only from $N \approx 8192$ (blocks: $1.38\times$ on 8 processes, $1.43\times$ on 6). Inside one VM from $N = 256$.
+
+\q{Why does the model overestimate strips at $N = 8192$ (1.57 predicted, 0.75 measured)?} It adds messages one at a time on the slowest link. In reality many ranks send at once over the same Wi-Fi and Tailscale path and share its bandwidth, so time follows the total bytes crossing machines. Blocks cross about 40\,\% fewer bytes and run 37--45\,\% faster.
+
+\q{Why is the speed-up so bad?} Our latency is 1.4--3.3\,ms against about 1\,\textmu s on a real cluster, roughly $1000\times$ worse. At $N = 2048$ each process computes for under 1\,ms per step but waits several ms for messages.
+
+\q{What would a real cluster give?} With $t_s = 1$\,\textmu s and 10\,GB/s, the model predicts 4--5$\times$ on 8 processes, then capped by the slow node: $8 \times 0.50/1.02 \approx 3.9$.
+
+\q{Why does \code{--map-by slot} beat \code{--map-by node}?} Slot fills each VM before the next, so neighbouring ranks share a machine and only a few boundaries cross the network. Node deals ranks round-robin, so almost every boundary crosses machines.
+
+\q{What would you do to improve it?} Overlap communication with computation (\code{MPI\_Isend} and \code{MPI\_Irecv}: update the inside while the halo travels, then the edges). Wider ghost layers so messages are sent every $k$ steps. Give heat-win1 a smaller block (load balance by speed). Use wired Ethernet for all machines. Use an implicit scheme to allow larger $\Delta t$.
+
+\subsection*{Setup}
+
+\q{What is Tailscale, and why use it?} A VPN built on WireGuard. It gives each VM a stable private address and name, wherever the laptop is, and gets through NAT, so MPI can reach all VMs.
+
+\q{What is DERP, and why did you avoid it?} Tailscale's relay servers, used when two machines cannot connect directly. Our traffic went through Paris at about 55\,ms. Bridging the VMs onto the LAN gave direct links at 1.4--3.3\,ms.
+
+\q{Why the MCA flags?} Each VM has several network interfaces. The flags force Open MPI's start-up channel and data messages onto \code{tailscale0}, the only interface all VMs can reach each other on.
+
+\q{Why not use the GPUs?} Multipass VMs have no GPU passthrough, so the RTX and M5 GPUs are invisible inside them.
+
+% ---------------------------------------------------------------------------
+\section{Slide-by-slide speaking plan}
+
+The split below matches the speaker notes in the deck. Aim for about 2--3 minutes per slide, then the live demo. Replace ``Member 1/2/3'' with names once the team agrees.
+
+{\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.2cm} >{\raggedright\arraybackslash}p{2.1cm} X@{}}
+\toprule
+Slide & Presenter & Key message and what to say \\
+\midrule
+1. Infrastructure & Member 1 & \textbf{Communication will dominate.} 3 VMs on 3 laptops via Tailscale. heat-win1 has the slowest memory (19\,GB/s), so it is $2\times$ slower per node and everyone waits for it. Best step at $N = 8192 \approx 9$\,ms on 4 cores. Latency 1.4--3.3\,ms vs 3\,\textmu s inside a VM. \\
+2a. Discretization & Member 2 & \textbf{One simple stencil.} Derive the update rule. Strips: rows split, one ghost row each side, 2 \code{Sendrecv} per step. One time step = exchange $\to$ update $\to$ swap. \\
+2b. Model and correctness & Member 3 & \textbf{Stable, correct, predictable.} $r \le 1/4$ from the checkerboard. Blocks: Cartesian grid, column datatype, no corners. The model formula. Order 2.000, 72/72 bit-identical on ARM + x86. \\
+3. Results & Member 1, Member 3 on strips vs.\ blocks & \textbf{Only big grids pay off.} Read the chart left to right: $N = 512$ and 2048 are far below break-even; only $N = 8192$ crosses it. Crossover $N \approx 8192$, communication 66--99.9\,\%. Latency vs.\ bandwidth; a real cluster would give 4--5$\times$. \\
+Demo & whoever runs heat-mac & \textbf{Correct but network-bound.} Case 1, $N = 128$, $P = 8$: 52\,s on the cluster vs 0.06\,s alone, bit-identical. \\
+\bottomrule
+\end{tabularx}}
+
+\textbf{Transitions} (one sentence each, so the hand-over is smooth)
+\begin{itemize}
+\item 1 $\to$ 2: ``So we expect communication to dominate. Here is the computation we distribute.''
+\item 2a $\to$ 2b: ``Strips are one way to split it. Blocks are the other, and here is how we predict their cost.''
+\item 2 $\to$ 3: ``Now we compare that prediction with what we measured.''
+\item 3 $\to$ demo: ``Let's see it run live on the three laptops.''
+\end{itemize}
+
+\textbf{If something breaks during the demo:} stay calm, say what the error means (usually a VM asleep or Tailscale on DERP), and switch to the saved run with \code{cd demo \&\& python3 -m http.server 8000}.
+
+% ---------------------------------------------------------------------------
+\section{Numbers cheat sheet and glossary}\label{sec:cheat}
+
+{\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.2cm} X@{}}
+\toprule
+Topic & Number \\
+\midrule
+Stability limit & $r \le 1/4$ (1D: 1/2); checkerboard $G = 1 - 8r$ \\
+Runs used for performance & $r = 0.24$, case 2, 500 steps, 3 repeats, medians, 363 runs \\
+Convergence & order 2.006, 2.001, 2.000, 2.000; max error $1.663\times10^{-3}$ ($N = 16$) to $6.463\times10^{-6}$ ($N = 256$) \\
+Bit-identical checks & 72/72 strips, 72/72 blocks (6 $N$ $\times$ 4 $P$ $\times$ 3 cases), one VM and cluster \\
+Flops / bytes per node & 7 flops, $\ge 16$ bytes \\
+Per-node time $\tau$ & mac 0.50\,ns, win2 0.52--0.59\,ns, win1 0.75--1.12\,ns \\
+Serial step at $N = 8192$ & mac 33.3\,ms, win2 39.9\,ms, win1 68.4\,ms \\
+Memory bandwidth (triad) & mac 100/115, win2 43/62, win1 19/27\,GB/s (1 core / all) \\
+Latency / bandwidth & in VM 3\,\textmu s, 7--12\,GB/s; win1--win2 1.36\,ms, 29.5\,MB/s; mac--win2 2.16\,ms, 68.5\,MB/s; mac--win1 3.28\,ms, 21.4\,MB/s; DERP $\approx 55$\,ms \\
+Best speed-up, one VM & 2.78 / 3.18 / 2.71 at $N = 512 / 2048 / 8192$ \\
+Best speed-up, 3 VMs & 1.43 (blocks, $P = 6$), 1.38 (blocks, $P = 8$) at $N = 8192$ \\
+Model, $P = 8$, $N = 8192$ & strips 1.57 (measured 0.75), blocks 1.27 (measured 1.38) \\
+Crossover & $N \approx 8192$ across VMs; $N = 256$ inside one VM; never on mac + win1 \\
+Communication share, 3 VMs & 66--99.9\,\% overall; 89--99.9\,\% for $N \le 2048$ \\
+Real cluster (model) & $S \approx 5.4 / 3.7 / 3.9$ at $P = 8$; ceiling $8 \times 0.50/1.02 \approx 3.9$ \\
+Demo & case 1, $N = 128$, $P = 8$, 6827 steps: 52\,s cluster vs 0.06\,s serial \\
+\bottomrule
+\end{tabularx}}
+
+\medskip
+{\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.2cm} X@{}}
+\toprule
+Term & Meaning \\
+\midrule
+FTCS & Forward Time, Centred Space: the explicit scheme we use \\
+$r$ & $\alpha\Delta t/h^2$, the mesh ratio that controls stability \\
+Von Neumann analysis & stability test: insert a Fourier mode, require $|G| \le 1$ \\
+Truncation error & what is left when the exact solution is put into the scheme: $O(\Delta t) + O(h^2)$ \\
+Order of convergence $p$ & error $\approx C h^p$; measured as $\log_2(e_N/e_{2N})$ \\
+Ghost (halo) layer & copies of the neighbour's edge values stored next to my own nodes \\
+Halo exchange & the messages that refresh the ghost layers each step \\
+Strips / blocks & 1D split by rows / 2D split into a $P_y \times P_x$ grid \\
+\code{MPI\_Sendrecv} & send and receive in one call; avoids deadlock \\
+\code{MPI\_PROC\_NULL} & the ``no neighbour'' rank; communication with it does nothing \\
+\code{MPI\_Type\_vector} & a datatype for strided data, such as a column of a row-major array \\
+Cartesian communicator & a communicator that knows the process grid (\code{MPI\_Cart\_create}, \code{MPI\_Cart\_shift}) \\
+\code{MPI\_Gatherv} & gather pieces of different sizes to one rank \\
+Latency $t_s$ / bandwidth $1/t_w$ & fixed cost per message / cost per byte \\
+Speed-up $S$, efficiency $E$ & $S = T_1/T_P$, $E = S/P$ \\
+Strong / weak scaling & fixed problem, more processes / problem grows with $P$ \\
+Memory-bound & limited by memory bandwidth, not by the CPU's arithmetic \\
+MCA & Open MPI's Modular Component Architecture: run-time settings such as \code{btl\_tcp\_if\_include} \\
+BTL / OOB & Byte Transfer Layer (data messages) / out-of-band channel (start-up and control) \\
+Tailscale, MagicDNS & WireGuard-based VPN; names like heat-mac resolve to the VM's VPN address \\
+DERP & Tailscale's relay servers, used when no direct path exists \\
+Bridged networking & the VM gets its own address on the LAN instead of hiding behind the host's NAT \\
+FMA, \code{-ffp-contract=off} & fused multiply-add (one rounding instead of two); the flag forbids it so ARM and x86 agree \\
+\bottomrule
+\end{tabularx}}
+
+\end{document}

@@ -1,0 +1,113 @@
+% Heat MPI: 1-2 page summary (LaTeX version)
+% build:  latexmk -pdf summary.tex
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1.8cm,top=1.6cm,bottom=1.7cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{ink}{HTML}{14213D}
+\titleformat{\section}{\large\bfseries\color{ink}}{\thesection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.4ex plus .5ex}{0.6ex}
+\newcommand{\code}[1]{\texttt{#1}}
+\setlist{itemsep=1pt, topsep=2pt, leftmargin=1.2em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\setlength{\emergencystretch}{3em}
+\renewcommand{\arraystretch}{1.12}
+
+\begin{document}
+\begin{center}
+{\Large\bfseries\color{ink} Parallel 2D Heat Diffusion with MPI over Tailscale: Summary}\\[3pt]
+Joe Houeiss and team \quad$\cdot$\quad 29 November 2026 \quad$\cdot$\quad \url{https://github.com/Joe-H04/heat-mpi}
+\end{center}
+
+\section{Network setup}
+
+Three Ubuntu 24.04 VMs (Multipass), one per laptop, run Open MPI 4.1.6 over a Tailscale mesh with MagicDNS names and passwordless SSH. With NAT'd VMs, Tailscale relayed traffic via a DERP server (about 55\,ms); relaunching two VMs with \code{--bridged} made every link direct. MPI is pinned to the tunnel with \code{--mca btl\_tcp\_if\_include tailscale0 --mca oob\_tcp\_if\_include tailscale0 --mca btl tcp,self}. Multipass has no GPU passthrough, so no GPU was used.
+
+\begin{center}\small
+\begin{tabular}{@{}l l l l l@{}}
+\toprule
+VM & Host CPU, RAM & vCPU & Memory GB/s, 1 core / all & Link \\
+\midrule
+heat-mac & Apple M5, 10 cores, 16\,GB & 4, ARM64 & 100 / 115 & Wi-Fi, bridged \\
+heat-win1 & i7-13650HX, 14 cores, 24\,GB & 2, x86-64 & 19 / 27 & Wi-Fi, NAT \\
+heat-win2 & i9-14900KS, 24 cores, 48\,GB & 2, x86-64 & 43 / 62 & Ethernet, bridged \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+MPI ping-pong fits of $t(m) = t_s + m\,t_w$: inside one VM $t_s = 3$\,\textmu s and 7--12\,GB/s; win1--win2 1.36\,ms, 29.5\,MB/s; mac--win2 2.16\,ms, 68.5\,MB/s; mac--win1 3.28\,ms, 21.4\,MB/s.
+
+\section{Scientific modelling}
+
+We solve $u_t = \alpha\,(u_{xx} + u_{yy})$ on the unit square with Dirichlet edges ($\alpha = 1$), using the explicit 5-point FTCS scheme on an $N\times N$ grid, $h = 1/N$:
+\[
+u^{n+1}_{i,j} = u^n_{i,j} + r\left(u^n_{i-1,j} + u^n_{i+1,j} + u^n_{i,j-1} + u^n_{i,j+1} - 4u^n_{i,j}\right), \qquad r = \frac{\alpha\,\Delta t}{h^2}.
+\]
+\begin{itemize}
+\item \textbf{Accuracy:} truncation error $O(\Delta t) + O(h^2)$. With $r$ fixed, $\Delta t \propto h^2$, so the error is second order in $h$.
+\item \textbf{Stability:} von Neumann gives $G = 1 - 4r\left(\sin^2\frac{\theta}{2} + \sin^2\frac{\varphi}{2}\right)$. The checkerboard mode ($\theta = \varphi = \pi$) has $G = 1 - 8r$, so $|G| \le 1$ requires $\boldsymbol{r \le 1/4}$. The program refuses a larger $r$ unless \code{--force}; 5\,\% above the limit, a checkerboard grows from the corners.
+\item \textbf{Test cases:} V, the exact mode $u = \sin(\pi x)\sin(\pi y)\,e^{-2\pi^2 t}$, for the error study; cases 1 and 2 (hot edges on a cold plate) for timing.
+\end{itemize}
+
+\section{Design choices}
+
+One C++17 code runs serial, strips and blocks, all through the same \code{stencil()} function.
+\begin{itemize}
+\item \textbf{Strips:} the $N-1$ interior rows are split over $P$ ranks (the first $(N-1) \bmod P$ get one extra), with one ghost row above and below; two \code{MPI\_Sendrecv} per step, \code{MPI\_PROC\_NULL} at the edges. Fewest messages: suits latency-bound runs.
+\item \textbf{Blocks:} \code{MPI\_Dims\_create} and \code{MPI\_Cart\_create} build a $P_y \times P_x$ grid; four \code{MPI\_Sendrecv} per step, columns sent in place as \code{MPI\_Type\_vector}, corner ghosts never read. About $N/\sqrt{P}$ values per side instead of $N$: suits bandwidth-bound runs.
+\item \textbf{One step:} halo exchange $\to$ update the owned nodes $\to$ pointer swap. Comm and comp are timed with \code{MPI\_Wtime}; we report the maximum over ranks.
+\item \textbf{Bit-identical on ARM and x86:} \code{-ffp-contract=off} forbids fused multiply-adds; the \code{MPI\_Gatherv} output is compared byte for byte with serial.
+\item \textbf{Performance model} (inputs: measured $\tau$ of 0.50--1.1\,ns per node update and the ping-pong fits):
+\[
+T_{\text{step}} = W_{\max}\,\tau_{\text{slowest}} + \sum_{\text{messages}} \bigl(t_s + 8m\,t_w\bigr)_{\text{slowest link}}, \qquad S = T_{\text{serial}} / T_{\text{step}}.
+\]
+\end{itemize}
+
+\section{Quick results and proof of convergence}
+
+\textbf{Convergence} on test V ($r = 0.2$, $T = 0.05$): the error drops $4\times$ each time $h$ halves, so the observed order $p = \log_2(e_N/e_{2N})$ is 2, as predicted.
+
+\begin{center}\small
+\begin{tabular}{@{}l r r r r r@{}}
+\toprule
+$N$ & 16 & 32 & 64 & 128 & 256 \\
+\midrule
+Max error & $1.663\times10^{-3}$ & $4.142\times10^{-4}$ & $1.034\times10^{-4}$ & $2.585\times10^{-5}$ & $6.463\times10^{-6}$ \\
+Order $p$ & -- & 2.006 & 2.001 & 2.000 & 2.000 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Parallel correctness:} strips and blocks match serial bit for bit in 72/72 runs each (cases 1, 2 and V; $N$ = 8 to 256; $P$ = 1 to 4), on one VM and on the ARM + x86 cluster.
+
+\textbf{Speed-up}, measured / model, 8 ranks on 3 VMs (case 2, 500 steps, $r = 0.24$, median of 3):
+
+\begin{center}\small
+\begin{tabular}{@{}r l l l@{}}
+\toprule
+$N$ & Strips & Blocks & Time communicating \\
+\midrule
+512 & 0.018 / 0.021 & 0.013 / 0.011 & 99.6--99.9\,\% \\
+2048 & 0.18 / 0.25 & 0.19 / 0.15 & 97--98\,\% \\
+8192 & 0.75 / 1.57 & 1.38 / 1.27 & 78--88\,\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+\item \textbf{Crossover:} spreading over machines pays off only from $N \approx 8192$ (blocks $1.38\times$ on 8 ranks, $1.43\times$ on 6), as the model predicts. Inside one VM, 4 cores give 2.3--3.2$\times$.
+\item \textbf{Model miss:} at large $N$, time follows the bytes crossing machines over one shared Wi-Fi path. The model overrates strips; blocks send about 40\,\% fewer bytes and run 37--45\,\% faster.
+\item \textbf{Lesson:} small grids are latency-bound (strips win), large grids bandwidth-bound (blocks win). With $t_s = 1$\,\textmu s the model predicts 4--5$\times$ on 8 ranks, then capped by the slowest node, heat-win1.
+\end{itemize}
+
+\end{document}

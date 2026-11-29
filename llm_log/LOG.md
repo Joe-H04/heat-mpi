@@ -162,3 +162,37 @@ Final reply:
 | `llm_log/LOG.md` | 125–end | appended this entry |
 
 Online artifact (not a file in the repo): the study guide doc linked above.
+
+---
+
+## 2026-11-29 18:26 (UTC+2): LaTeX versions of the study guide and the summary
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+- **Session:** https://claude.ai/code/session_01BbAY6UkzzKn25bJbfFF36U
+
+### User prompt (verbatim)
+
+```
+use latex for clean formulas in pdf
+```
+
+### Response (full)
+
+> Both PDFs are now built with LaTeX, so every formula is typeset properly.
+>
+> - `docs/study_guide.pdf`: 20 pages, same content as the doc. It has typeset equations (update rule, truncation error, von Neumann G, model), syntax-highlighted code listings, the two diagrams plus the decomposition figure and the speed-up chart, and a table of contents.
+> - `docs/summary.pdf`: still exactly 2 A4 pages, now with typeset formulas and 11 pt text.
+>
+> The sources are `docs/study_guide/study_guide.tex` (with its 4 figures) and `docs/summary/summary.tex`. Rebuild either with `latexmk -pdf <file>.tex`. Everything is pushed to `claude/slides-summary-log`. The online doc still shows the formulas as code blocks, so submit or print the PDFs.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `docs/study_guide/study_guide.tex` | 1–785 | created |
+| `docs/study_guide/cluster.png`, `strips_halo.png`, `decomposition.png`, `speedup_vs_model.png` | binary | created (figures) |
+| `docs/summary/summary.tex` | 1–113 | created |
+| `docs/study_guide.pdf` | binary, 20 pages | replaced (LaTeX build) |
+| `docs/summary.pdf` | binary, 2 pages | replaced (LaTeX build) |
+| `llm_log/LOG.md` | 165–end | appended this entry |
