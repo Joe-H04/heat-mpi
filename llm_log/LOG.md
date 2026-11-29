@@ -378,3 +378,33 @@ the demo is still 3d
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 20:14 (UTC+2): heat-mac still on 9085c7f
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+mpi@heat-mac:~/heat$ cd ~/heat
+head -1 demo/viewer.js
+git log --oneline -3
+// viewer.js -- 3D view of the snapshots written by `heat --snap` on the cluster.
+9085c7f (HEAD -> master, origin/master) README: full project overview
+d446c0d Live demo: snapshots, 3D viewer, demo.sh; background solutions; membw
+ff8941f Part 4 results
+mpi@heat-mac:~/heat$
+```
+
+### Response (full)
+
+> The VM is still on 9085c7f, so the patch was never applied there. Steps: `multipass transfer ~/Downloads/heat_changes.mbox heat-mac:/tmp/` on the Mac, then in the VM as mpi `cd ~/heat && git am /tmp/heat_changes.mbox`, check `head -1 demo/viewer.js`, run `scripts/demo.sh`, open in a private window. If `multipass transfer` cannot read the file, `chmod 644 /tmp/heat_changes.mbox` inside the VM (as ubuntu) before git am.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
