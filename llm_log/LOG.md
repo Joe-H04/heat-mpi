@@ -53,3 +53,47 @@ Still on your side: book the exam slot, rehearse, put the team names in `backgro
 | `llm_log/LOG.md` | 1–end | created (this entry) |
 
 Online artifacts (not files in the repo): the Slides deck and the Docs summary linked above.
+
+---
+
+## 2026-11-29 18:10 (UTC+2): progress table
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+- **Session:** https://claude.ai/code/session_01BbAY6UkzzKn25bJbfFF36U
+
+### User prompt (verbatim)
+
+```
+remake this table to see our progress Checked against the professor's message
+He asks for	Status	What's left
+1–2 page summary (network setup, scientific modelling, design choices, quick results + convergence proof)	❌	Write it. The full report already has every piece, so this is condensing.
+Source code	✅	It's in the repo. Add tasks_numeric.py, membw.cpp and a hosts.example.
+All produced artifacts	🟡	Results and plots are in the repo. Add the background-solutions PDF and .tex, the full report (exported to PDF), the summary and the slides.
+All LLM conversations, including agentic ones and subagents	🟡	Export this whole conversation. It counts as agentic, since I ran commands and wrote files, but I used no subagents, so there's nothing extra to collect. Also export the first setup chat and any AI chats your teammates had.
+Slide 1: each node's hardware (CPU cores, memory, memory bandwidth, GPU), latency and bandwidth, best possible time per step, and whether computation or communication dominates	❌	Data missing: host CPU models and core counts, host RAM, GPUs, and the memory bandwidth of each VM. You already have latency and bandwidth.
+Slide 2: update rule, stability limit, strips and blocks with ghost layers, one time step, performance model, plus one line of correctness evidence	❌ (content ready)	All the material exists: r ≤ 1/4, the decomposition figure, the model formula, order 2.000, and bit-identical output on the mixed cluster.
+Slide 3: measured speed-up vs the model, the N where distributing pays off, communication share	❌ (content ready)	All in results/perf: the crossover is N ≈ 8192 for blocks, best speed-up 1.43×, communication share 70–99% across machines.
+```
+
+### Response (full)
+
+Here is the table updated against what is in the repo now (branch `claude/slides-summary-log`).
+
+| He asks for | Status | What's left |
+| --- | --- | --- |
+| 1–2 page summary (network setup, scientific modelling, design choices, quick results + convergence proof) | ✅ | Done: exactly 2 A4 pages, as a doc and as `docs/summary.pdf`. |
+| Source code | 🟡 | `membw.cpp` and `scripts/tasks_numeric.py` are in. Still missing: `hosts.example`. |
+| All produced artifacts | 🟡 | In: results and plots, `docs/background_solutions.pdf` and `.tex`, `docs/summary.pdf`, slide sources. To add: the full report as a PDF and the slides as a PDF (download both from their artifacts into `docs/`). |
+| All LLM conversations, including agentic ones and subagents | 🟡 | `llm_log/LOG.md` started, plus the 2026-11-18 chat. To add: an export of this whole conversation (no subagents used), the first setup chat, and any teammate AI chats. |
+| Slide 1: hardware, latency and bandwidth, best time per step, what dominates | ✅ | Done. |
+| Slide 2: update rule, stability, strips/blocks with ghosts, one step, model, correctness line | ✅ | Done. |
+| Slide 3: speed-up vs model, where distributing pays off, communication share | ✅ | Done. Communication share across machines is 66–99.9 % (89–99.9 % for N ≤ 2048). |
+
+Not from his message but still needed: merge the branch into `master`, put the team names in `background_solutions.tex`, book the exam slot and rehearse.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | 56–end | appended this entry |
