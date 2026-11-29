@@ -99,9 +99,6 @@ struct Timing {
     double total = 0.0; // whole loop
     double comp = 0.0;  // computing the update (stencil loop + swap)
     double comm = 0.0;  // halo exchange (includes WAITING for slower neighbours)
-
-    // this rank's own times (not the maximum), for the per-rank bars of the demo
-    double my_total = 0.0, my_comp = 0.0, my_comm = 0.0;
 };
 
 // serial.cpp: runs the time loop and leaves the final (N+1)x(N+1) field in u

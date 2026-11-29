@@ -141,8 +141,7 @@ bool parse(int argc, char** argv, Params& p, std::string& err)
 // Which machines the ranks ran on, in rank order of first appearance, e.g.
 // "heat-mac:4,heat-win1:2,heat-win2:2". Collective: every rank must call it.
 // Returns the text on rank 0 and the number of machines in `nodes`.
-// Also fills rank_hosts (rank 0 only): the machine of every rank, in rank order.
-std::string hosts_summary(int rank, int size, int& nodes, std::vector<std::string>& rank_hosts)
+std::string hosts_summary(int rank, int size, int& nodes)
 {
     char name[MPI_MAX_PROCESSOR_NAME] = {0};
     int len = 0;
@@ -156,7 +155,6 @@ std::string hosts_summary(int rank, int size, int& nodes, std::vector<std::strin
     std::vector<int> counts;
     for (int q = 0; q < size; ++q) {
         const std::string h(&all[static_cast<std::size_t>(q) * MPI_MAX_PROCESSOR_NAME]);
-        rank_hosts.push_back(h);
         std::size_t k = 0;
         while (k < names.size() && names[k] != h) ++k;
         if (k == names.size()) { names.push_back(h); counts.push_back(0); }
@@ -269,14 +267,7 @@ int main(int argc, char** argv)
 
     // after the timed loop, so it does not affect the times
     int nodes = 0;
-    std::vector<std::string> rank_hosts;    // machine of every rank (rank 0 only)
-    const std::string hosts = hosts_summary(rank, size, nodes, rank_hosts);
-
-    // every rank's own times, collected on rank 0 for the demo viewer (after the
-    // timed loop, so it does not affect the times; 3 doubles per rank)
-    const double my_times[3] = {tm.my_total, tm.my_comp, tm.my_comm};
-    std::vector<double> rank_times(rank == 0 ? static_cast<std::size_t>(3) * size : 3);
-    MPI_Gather(my_times, 3, MPI_DOUBLE, rank_times.data(), 3, MPI_DOUBLE, 0, MPI_COMM_WORLD);
+    const std::string hosts = hosts_summary(rank, size, nodes);
 
     // Only rank 0 holds the field and the times
     if (rank != 0) {
@@ -324,19 +315,9 @@ int main(int argc, char** argv)
             std::fprintf(f, "{\"case\": \"%c\", \"N\": %d, \"frames\": %d, \"steps\": %ld, "
                             "\"r\": %.6g, \"dt\": %.6e, \"T\": %.6g, \"decomp\": \"%s\", \"P\": %d, "
                             "\"Py\": %d, \"Px\": %d, \"hosts\": \"%s\", \"t_total\": %.6f, "
-                            "\"t_comp\": %.6f, \"t_comm\": %.6f",
+                            "\"t_comp\": %.6f, \"t_comm\": %.6f}\n",
                          p.test_case, p.N, p.frames, p.steps, p.r_eff, p.dt, t_final, p.decomp.c_str(),
                          size, Py, Px, hosts.c_str(), tm.total, tm.comp, tm.comm);
-            // which machine each rank ran on, and each rank's own times [total, comp, comm]
-            std::fprintf(f, ", \"rank_hosts\": [");
-            for (int q = 0; q < size; ++q)
-                std::fprintf(f, "%s\"%s\"", q ? ", " : "", rank_hosts[static_cast<std::size_t>(q)].c_str());
-            std::fprintf(f, "], \"rank_times\": [");
-            for (int q = 0; q < size; ++q) {
-                const double* t3 = &rank_times[static_cast<std::size_t>(3) * q];
-                std::fprintf(f, "%s[%.6f, %.6f, %.6f]", q ? ", " : "", t3[0], t3[1], t3[2]);
-            }
-            std::fprintf(f, "]}\n");
             std::fclose(f);
         } else {
             std::fprintf(stderr, "heat: error: could not write %s\n", meta.c_str());

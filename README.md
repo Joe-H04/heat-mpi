@@ -214,10 +214,8 @@ serves `demo/` on port 8000: open the printed `http://192.168.x.x:8000/` address
 the **2D heat map** (plain HTML canvas, no libraries, no internet needed). The plate is drawn
 from above, one square per grid node coloured by temperature, animated over time with play and a
 time slider. Dashed lines show which process computed which part (the same strips or blocks split
-as the MPI run), each labelled with its rank and the machine it ran on and framed in that
-machine's colour, and hovering reads off u. Beside it: the run's processes, machines, times,
-communication share, one bar per rank (time computing vs communicating, which shows everyone
-waiting for the slowest VM) and the bit-identical check. The browser only draws the files the cluster wrote.
+as the MPI run), and hovering reads off u. Beside it: the run's processes, machines, times,
+communication share and the bit-identical check. The browser only draws the files the cluster wrote.
 
 A typical run: case 1 at N = 128 with 8 processes on 3 VMs takes about 52 s, against 0.06 s on
 one process. At this size each step computes for microseconds and waits milliseconds for the

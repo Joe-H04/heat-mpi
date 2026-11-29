@@ -166,8 +166,5 @@ Timing run_strips(const Params& p, std::vector<double>& u, bool gather, Snapshot
     t.total = worst[0];
     t.comp = worst[1];
     t.comm = worst[2];
-    t.my_total = t_total;                   // my own times, for the demo's per-rank bars
-    t.my_comp = t_comp;
-    t.my_comm = t_comm;
     return t;
 }
