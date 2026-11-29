@@ -263,3 +263,26 @@ I asked which style; the user chose "2D heat map in browser".
 | `llm_log/LOG.md` | 246–end | appended this entry |
 
 The zip itself is outside the repository.
+
+---
+
+## 2026-11-29 20:04 (UTC+2): updating the demo on heat-mac
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+what do i need to run on mac to update the demo
+```
+
+### Response (full)
+
+> On heat-mac (as `mpi`, in `~/heat`): `git fetch origin`, `git checkout master`, `git merge --ff-only origin/claude/slides-summary-log`, `git push origin master`. No rebuild is needed (no C++ changed) and the other VMs need nothing. To view your saved cluster run: `cd demo && python3 -m http.server 8000`, open `http://<heat-mac address>:8000/` on the Mac and hard-refresh (Cmd+Shift+R); or rerun everything with `scripts/demo.sh`.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry |
