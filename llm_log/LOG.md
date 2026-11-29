@@ -450,3 +450,30 @@ The output of `git am --abort`, `git status` and `git log --oneline -10` on heat
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 20:23 (UTC+2): viewer stuck on "Loading results…"
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+the demo aint working
+```
+
+(with a screenshot: the new 2D page at http://192.168.252.3:8000/, empty colour bar, "Loading results…")
+
+### Response (full)
+
+> The new page loaded but its script never ran: the browser used its cached old 3D `viewer.js` (which starts with `import`) with the new page. Fixed: `index.html` now loads `viewer.js?v=2d`, and `scripts/demo.sh` serves `demo/` with `Cache-Control: no-store`. Tested locally (2-process run, bit-identical, page renders). Sent as `heat_fix.mbox` to apply on heat-mac with `git am`; quick workaround without the patch: open the page in a private window or empty the cache. Also flagged a 20:09 log entry ("how to test the demo") that is in my local log but does not match a message in this chat.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `demo/index.html` | 104 | load `viewer.js?v=2d` |
+| `scripts/demo.sh` | 97–105 | serve `demo/` with caching off |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
