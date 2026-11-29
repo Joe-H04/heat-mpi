@@ -580,3 +580,38 @@ should we show more info and data in the demo? like what machine worked on what
 ### Files created or modified
 
 None (answer only).
+
+---
+
+## 2026-11-29 21:47 (UTC+2): machine per region and per-rank times in the demo
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+ok
+```
+
+(answer to my question whether to add (1) the machine of each process region, (2) per-rank compute/communication bars, or neither; taken as both)
+
+### Response (full)
+
+> Done, both. The program now writes two more fields into the demo's JSON, after the timed loop: `rank_hosts` (the machine of every rank, from the host gather it already did) and `rank_times` (each rank's own total, compute and communication time, one extra `MPI_Gather` of 3 doubles). The viewer labels each region "rank k · machine", frames it in the machine's colour, colours the machine list, and adds a "Time per rank" card with one bar per rank (orange = computing, grey = communicating). Old runs without the new fields still display as before. Checks: build without warnings; bit-identical checks 36/36 strips and 36/36 blocks; the floating-point instruction sequence of the strips and blocks code is unchanged (only register choices moved); local demo runs rendered correctly for strips (map-by node) and blocks (map-by slot). Needs a rebuild on all 3 VMs and a new `scripts/demo.sh` run. Delivered as `heat_demo_machines.mbox` (not pushed).
+
+### Files created or modified
+
+| File | Lines (new file) | Change |
+| --- | --- | --- |
+| `src/common.hpp` | 102–104 | modified |
+| `src/serial.cpp` | 62–64 | modified |
+| `src/strips.cpp` | 169–171 | modified |
+| `src/blocks.cpp` | 219–221 | modified |
+| `src/main.cpp` | 144–145, 159, 272–279, 327, 330–339 | modified |
+| `demo/viewer.js` | 21–30, 113, 115–117, 132–145, 200–214 | modified |
+| `demo/index.html` | 34–42, 95–96, 99, 115 | modified |
+| `README.md` | 217–220 | modified |
+| `docs/study_guide/study_guide.tex` | 612 | modified |
+| `docs/study_guide.pdf` | binary | rebuilt |
+| `llm_log/LOG.md` | 583–end | appended this entry |
