@@ -429,3 +429,24 @@ The output of `git am /tmp/heat_changes.mbox` on heat-mac: "Patch failed at 0001
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 20:20 (UTC+2): patch applied on heat-mac
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+The output of `git am --abort`, `git status` and `git log --oneline -10` on heat-mac: clean tree, master ahead of origin/master by 9 commits (007ac3b … e43818a), only `demo/data/` untracked.
+
+### Response (full)
+
+> Everything is in place: 9 commits on master, clean tree, `demo/data/` untracked as it should be. Next: run `scripts/demo.sh` and open the address in a private window; push yourself with `git push origin master` when you're ready. The later log entries (from 20:10 on) are only on my side and will come in the next patch.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
