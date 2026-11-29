@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Live demo (project Section 10): runs case 1 and case 2 on the cluster with
 # snapshots, checks each final field against a 1-process run (bit for bit),
-# draws it in the terminal, and serves the 3D viewer (demo/index.html).
+# draws it in the terminal, and serves the 2D heat-map viewer (demo/index.html).
 #
 # usage (on heat-mac, as mpi, from ~/heat):
 #   scripts/demo.sh                          # defaults below
@@ -91,7 +91,7 @@ PY
 
 if [ "$SERVE" -eq 1 ]; then
   echo
-  echo "3D viewer: open one of these on the Mac (Ctrl+C here to stop the server):"
+  echo "Viewer: open one of these on the Mac (Ctrl+C here to stop the server):"
   for ip in $(hostname -I); do
     case "$ip" in *:*) ;; *) echo "    http://$ip:$PORT/" ;; esac
   done

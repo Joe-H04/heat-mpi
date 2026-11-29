@@ -3,7 +3,7 @@
 A C++17 / Open MPI solver for the 2D heat equation, run on a home-made cluster of
 three Ubuntu VMs (one ARM64, two x86-64) joined into one private network with Tailscale.
 It contains a serial reference solver, a 1D strip and a 2D block decomposition, a
-performance study with a model of the run time, and a live 3D demo.
+performance study with a model of the run time, and a live demo with a 2D heat-map viewer.
 
 **Highlights**
 
@@ -211,10 +211,11 @@ scripts/demo.sh --N 256 --P 6 --decomp blocks --map slot
 For each case the script runs the solver **on the cluster** with 60 snapshots, reruns it on one
 process and checks the final fields with `cmp`, and draws the plate in the terminal. It then
 serves `demo/` on port 8000: open the printed `http://192.168.x.x:8000/` address on the Mac for
-the **3D view** (WebGL, with three.js bundled in `demo/vendor/`, so no internet is needed). The
-plate is a surface whose height and colour are the temperature, animated over time, beside the
-run's processes, machines, times, communication share and the bit-identical check. The browser
-only draws the files the cluster wrote.
+the **2D heat map** (plain HTML canvas, no libraries, no internet needed). The plate is drawn
+from above, one square per grid node coloured by temperature, animated over time with play and a
+time slider. Dashed lines show which process computed which part (the same strips or blocks split
+as the MPI run), and hovering reads off u. Beside it: the run's processes, machines, times,
+communication share and the bit-identical check. The browser only draws the files the cluster wrote.
 
 A typical run: case 1 at N = 128 with 8 processes on 3 VMs takes about 52 s, against 0.06 s on
 one process. At this size each step computes for microseconds and waits milliseconds for the
@@ -235,7 +236,7 @@ To show earlier results without rerunning: `cd demo && python3 -m http.server 80
 | `hello.cpp`, `pingpong.cpp` | MPI hello-world and the latency/bandwidth benchmark |
 | `membw.cpp` | memory bandwidth of a VM (STREAM-style copy and triad) |
 | `results/` | raw outputs and plots: ping-pong, convergence, cluster checks, `perf/` |
-| `demo/` | the 3D viewer (`index.html`, `viewer.js`, bundled three.js) and its `data/` |
+| `demo/` | the 2D heat-map viewer (`index.html`, `viewer.js`) and its `data/` |
 | `docs/` | solutions to the background-notes Tasks (`.tex`, `.pdf`) |
 | `llm_log/` | all AI conversations (see below) |
 

@@ -39,11 +39,14 @@
   .bar > div { height: 100%; background: var(--accent); }
   main { position: relative; overflow: hidden; }
   canvas { display: block; }
+  #plot { position: absolute; inset: 0; cursor: crosshair; }
   #hud { position: absolute; left: 18px; top: 14px; pointer-events: none; }
+  #hud .h { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; margin-top: 2px; }
   #hud .t { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
   #hud .c { color: var(--muted); font-variant-numeric: tabular-nums; }
-  #legend { position: absolute; right: 18px; top: 16px; width: 18px; height: 180px; border-radius: 4px; }
-  #legend-l { position: absolute; right: 42px; top: 10px; height: 192px; display: flex; flex-direction: column;
+  #legend { position: absolute; right: 30px; top: 76px; width: 18px; height: 180px; border-radius: 4px; }
+  #legend-k { position: absolute; right: 18px; top: 50px; color: var(--muted); font-size: 12px; }
+  #legend-l { position: absolute; right: 54px; top: 70px; height: 192px; display: flex; flex-direction: column;
               justify-content: space-between; color: var(--muted); font-size: 12px; text-align: right; }
   #controls { position: absolute; left: 18px; right: 18px; bottom: 16px; display: flex; gap: 12px;
               align-items: center; background: rgba(22,27,34,.88); border: 1px solid var(--line);
@@ -56,9 +59,6 @@
          color: var(--muted); font-size: 15px; text-align: center; padding: 30px; }
   .foot { margin-top: auto; color: var(--muted); font-size: 11.5px; }
 </style>
-<script type="importmap">
-  { "imports": { "three": "./vendor/three.module.min.js" } }
-</script>
 </head>
 <body>
 <div id="app">
@@ -84,22 +84,23 @@
         <div class="v" id="v-comm">–</div><div class="bar"><div id="v-commbar" style="width:0"></div></div></div>
     </div>
     <div class="badge none" id="v-check">Bit-identical check: –</div>
-    <div class="foot">Drag to rotate · scroll to zoom · right-drag to pan.<br>
-      Height and colour = temperature u (0 cold, 1 hot).</div>
+    <div class="foot">Colour = temperature u (0 cold, 1 hot); one square per grid node.<br>
+      Hover the plate to read u. The dashed lines show which process computed which part.</div>
   </aside>
   <main id="view">
-    <div id="hud"><div class="t" id="hud-t">t = –</div><div class="c" id="hud-c"></div></div>
+    <canvas id="plot"></canvas>
+    <div id="hud"><div class="t" id="hud-t">t = –</div><div class="c" id="hud-c"></div><div class="h" id="hud-h"></div></div>
+    <div id="legend-k">temperature u</div>
     <canvas id="legend" width="18" height="180"></canvas>
     <div id="legend-l"><span>1.0</span><span>0.5</span><span>0.0</span></div>
     <div id="controls">
       <button id="play">▶ Play</button>
       <input type="range" id="slider" min="0" max="0" value="0">
-      <label><input type="checkbox" id="rotate"> rotate</label>
-      <button id="top">Top view</button>
+      <label><input type="checkbox" id="ranks" checked> show process boundaries</label>
     </div>
     <div id="msg">Loading results…</div>
   </main>
 </div>
-<script type="module" src="viewer.js"></script>
+<script src="viewer.js"></script>
 </body>
 </html>

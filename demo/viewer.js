@@ -1,132 +1,60 @@
-// viewer.js -- 3D view of the snapshots written by `heat --snap` on the cluster.
+// viewer.js -- 2D heat map of the snapshots written by `heat --snap` on the cluster.
 // The browser only draws: every number shown comes from the files in data/,
-// written by the MPI run (scripts/demo.sh).
-import * as THREE from "three";
-import { OrbitControls } from "./vendor/OrbitControls.js";
+// written by the MPI run (scripts/demo.sh). No libraries, plain canvas.
 
-const HEIGHT = 0.35;            // vertical scale of the surface (u = 1 -> 0.35)
 const FPS = 12;                 // animation speed, frames per second
 
-// ---------- colour map (inferno-like), u in [0, 1] -> rgb in [0, 1]
+// ---------- colour map (inferno-like), u in [0, 1] -> rgb in [0, 255]
 const STOPS = [
-  [0.00, [0.001, 0.000, 0.014]], [0.15, [0.122, 0.047, 0.282]], [0.30, [0.333, 0.059, 0.427]],
-  [0.45, [0.533, 0.133, 0.416]], [0.60, [0.729, 0.212, 0.333]], [0.75, [0.890, 0.349, 0.200]],
-  [0.88, [0.976, 0.549, 0.039]], [1.00, [0.988, 1.000, 0.643]],
+  [0.00, [0, 0, 4]], [0.15, [31, 12, 72]], [0.30, [85, 15, 109]], [0.45, [136, 34, 106]],
+  [0.60, [186, 54, 85]], [0.75, [227, 89, 51]], [0.88, [249, 140, 10]], [1.00, [252, 255, 164]],
 ];
-function cmap(u, out, o) {
+function cmap(u) {
   u = Math.min(1, Math.max(0, u));
   let k = 1;
   while (k < STOPS.length - 1 && STOPS[k][0] < u) k++;
   const [u0, c0] = STOPS[k - 1], [u1, c1] = STOPS[k];
   const s = (u - u0) / (u1 - u0);
-  out[o] = c0[0] + s * (c1[0] - c0[0]);
-  out[o + 1] = c0[1] + s * (c1[1] - c0[1]);
-  out[o + 2] = c0[2] + s * (c1[2] - c0[2]);
+  return [0, 1, 2].map((i) => Math.round(c0[i] + s * (c1[i] - c0[i])));
 }
 
-// ---------- scene
+// ---------- same split as src/strips.cpp: strip_rows(N, P, rank)
+function stripRows(N, P, rank) {
+  const M = N - 1, base = Math.floor(M / P), extra = M % P;
+  const count = base + (rank < extra ? 1 : 0);
+  const first = 1 + rank * base + Math.min(rank, extra);
+  return [first, count];
+}
+// owner ranges along one direction: [[first, last], ...] for P parts
+function ranges(N, P) {
+  return Array.from({ length: P }, (_, r) => { const [f, c] = stripRows(N, P, r); return [f, f + c - 1]; });
+}
+// process grid of a run: rows split Py ways (y), columns Px ways (x); rank = row * Px + col
+function layout(m) {
+  const Py = m.decomp === "blocks" ? m.Py : m.decomp === "strips" ? m.P : 1;
+  const Px = m.decomp === "blocks" ? m.Px : 1;
+  return { Py, Px, ys: ranges(m.N, Py), xs: ranges(m.N, Px) };
+}
+
+// ---------- canvas
 const view = document.getElementById("view");
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-view.prepend(renderer.domElement);
-
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0d1117);
-const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
-camera.position.set(1.05, 0.95, 1.25);
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0.08, 0);
-controls.enableDamping = true;
-
-scene.add(new THREE.HemisphereLight(0xffffff, 0x303040, 1.6));
-const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-sun.position.set(1.5, 2.5, 1.0);
-scene.add(sun);
-
-// floor grid and plate outline
-const floor = new THREE.GridHelper(1.6, 16, 0x30363d, 0x21262d);
-floor.position.y = -0.002;
-scene.add(floor);
-const outline = new THREE.LineSegments(
-  new THREE.EdgesGeometry(new THREE.BoxGeometry(1, HEIGHT, 1)),
-  new THREE.LineBasicMaterial({ color: 0x30363d }));
-outline.position.y = HEIGHT / 2;
-scene.add(outline);
-
-// axis labels
-function label(text, x, y, z) {
-  const c = document.createElement("canvas");
-  c.width = 256; c.height = 64;
-  const g = c.getContext("2d");
-  g.fillStyle = "#8b949e"; g.font = "28px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-  g.fillText(text, 128, 32);
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true }));
-  s.position.set(x, y, z); s.scale.set(0.32, 0.08, 1);
-  scene.add(s);
-}
-label("x", 0, 0, 0.62);
-label("y", -0.62, 0, 0);
-label("y = 1 edge", 0, 0, -0.62);
-
-let mesh = null, geom = null, N = 0;
-function buildSurface(n) {
-  if (mesh) { scene.remove(mesh); geom.dispose(); }
-  N = n;
-  const nv = (N + 1) * (N + 1);
-  const pos = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
-  for (let j = 0; j <= N; j++)
-    for (let i = 0; i <= N; i++) {
-      const v = j * (N + 1) + i;           // same row-major order as the field file
-      pos[3 * v] = i / N - 0.5;            // x to the right
-      pos[3 * v + 2] = 0.5 - j / N;        // y away from the viewer
-    }
-  const index = [];
-  for (let j = 0; j < N; j++)
-    for (let i = 0; i < N; i++) {
-      const a = j * (N + 1) + i, b = a + 1, c = a + N + 1, d = c + 1;
-      index.push(a, b, c, b, d, c);
-    }
-  geom = new THREE.BufferGeometry();
-  geom.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  geom.setAttribute("color", new THREE.BufferAttribute(col, 3));
-  geom.setIndex(index);
-  mesh = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({
-    vertexColors: true, side: THREE.DoubleSide, roughness: 0.65, metalness: 0.0 }));
-  scene.add(mesh);
-}
-
-function showFrame(data, f) {
-  const nv = (N + 1) * (N + 1);
-  const pos = geom.attributes.position.array, col = geom.attributes.color.array;
-  const off = f * nv;
-  for (let v = 0; v < nv; v++) {
-    const u = data[off + v];
-    pos[3 * v + 1] = u * HEIGHT;
-    cmap(u, col, 3 * v);
-  }
-  geom.attributes.position.needsUpdate = true;
-  geom.attributes.color.needsUpdate = true;
-  geom.computeVertexNormals();
-}
-
-// legend
-(function () {
-  const c = document.getElementById("legend"), g = c.getContext("2d"), rgb = [0, 0, 0];
-  for (let y = 0; y < c.height; y++) {
-    cmap(1 - y / (c.height - 1), rgb, 0);
-    g.fillStyle = `rgb(${rgb.map(v => Math.round(v * 255)).join(",")})`;
-    g.fillRect(0, y, c.width, 1);
-  }
-})();
+const canvas = document.getElementById("plot");
+const g = canvas.getContext("2d");
+const img = document.createElement("canvas");          // (N+1) x (N+1) pixels, one per grid node
+const ig = img.getContext("2d");
+let box = { x: 0, y: 0, s: 1 };                         // where the plate is drawn, in CSS pixels
 
 function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = view.clientWidth, h = view.clientHeight;
-  renderer.setSize(w, h);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  canvas.style.width = w + "px"; canvas.style.height = h + "px";
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const s = Math.max(100, Math.min(w - 300, h - 210));
+  box = { x: Math.round((w - s) / 2 - 20), y: 96, s };
+  if (current) draw();
 }
 window.addEventListener("resize", resize);
-resize();
 
 // ---------- data
 const DESCR = {
@@ -134,8 +62,9 @@ const DESCR = {
   "2": "Top and bottom edges at u = 1, left and right at u = 0; the plate tends to a steady state.",
 };
 const runs = {};                 // case -> {meta, data}
-let current = null, frame = 0, playing = false, last = 0;
+let current = null, frame = 0, playing = false, last = 0, hover = null;
 const slider = document.getElementById("slider");
+const showRanks = document.getElementById("ranks");
 const fmt = (s) => (s >= 1 ? s.toFixed(2) + " s" : (s * 1000).toFixed(1) + " ms");
 
 async function load() {
@@ -157,6 +86,7 @@ async function load() {
     b.onclick = () => select(b.dataset.case);
   });
   document.getElementById("msg").remove();
+  resize();
   select(runs["1"] ? "1" : Object.keys(runs)[0]);
 }
 
@@ -165,7 +95,7 @@ function select(c) {
   const m = current.meta;
   document.querySelectorAll(".cases button").forEach((b) => b.classList.toggle("active", b.dataset.case === c));
   document.getElementById("desc").textContent = DESCR[c] || "";
-  if (N !== m.N) buildSurface(m.N);
+  img.width = img.height = m.N + 1;
   document.getElementById("v-grid").textContent = `${m.N + 1} × ${m.N + 1}`;
   document.getElementById("v-p").textContent = m.P;
   document.getElementById("v-dec").textContent = m.decomp === "blocks" ? `blocks ${m.Py}×${m.Px}` : m.decomp;
@@ -175,29 +105,108 @@ function select(c) {
   document.getElementById("v-time").textContent = fmt(m.t_total);
   document.getElementById("v-serial").textContent = m.serial_t_total != null ? fmt(m.serial_t_total) : "–";
   const share = m.t_total > 0 ? (100 * m.t_comm) / m.t_total : 0;
-  document.getElementById("v-comm").textContent = `${share.toFixed(0)} %`;
+  document.getElementById("v-comm").textContent = `${share.toFixed(share > 99 ? 2 : 0)} %`;
   document.getElementById("v-commbar").style.width = `${Math.min(100, share)}%`;
   const chk = document.getElementById("v-check");
   if (m.identical === true) { chk.className = "badge ok"; chk.textContent = "✓ Final field bit-identical to the 1-process run"; }
   else if (m.identical === false) { chk.className = "badge bad"; chk.textContent = "✗ Differs from the 1-process run"; }
   else { chk.className = "badge none"; chk.textContent = "Bit-identical check: not run"; }
   slider.max = m.frames;
-  setFrame(Math.min(frame, m.frames));
+  playing = false; playBtn.textContent = "▶ Play";
+  setFrame(m.frames);                                  // open on the final field; Play starts from t = 0
 }
 
 function setFrame(f) {
   frame = f;
   slider.value = f;
-  const m = current.meta;
-  showFrame(current.data, f);
+  const m = current.meta, N = m.N, nv = (N + 1) * (N + 1), off = f * nv;
+  // field file: row-major, j = 0 is the bottom edge (y = 0); image row 0 is the top
+  const id = ig.createImageData(N + 1, N + 1);
+  for (let j = 0; j <= N; j++)
+    for (let i = 0; i <= N; i++) {
+      const [r, gr, b] = cmap(current.data[off + j * (N + 1) + i]);
+      const p = 4 * ((N - j) * (N + 1) + i);
+      id.data[p] = r; id.data[p + 1] = gr; id.data[p + 2] = b; id.data[p + 3] = 255;
+    }
+  ig.putImageData(id, 0, 0);
   const step = Math.floor((f * m.steps) / m.frames);
-  const nv = (m.N + 1) * (m.N + 1);
-  const centre = current.data[f * nv + (m.N >> 1) * (m.N + 1) + (m.N >> 1)];
+  const centre = current.data[off + (N >> 1) * (N + 1) + (N >> 1)];
   document.getElementById("hud-t").textContent = `t = ${(step * m.dt).toFixed(4)}`;
-  document.getElementById("hud-c").textContent = `step ${step.toLocaleString()} / ${m.steps.toLocaleString()} · centre u = ${centre.toFixed(3)}`;
+  document.getElementById("hud-c").textContent =
+    `step ${step.toLocaleString()} / ${m.steps.toLocaleString()} · centre u = ${centre.toFixed(3)}`;
+  draw();
 }
 
+// plate coordinates (x, y in [0, 1]) -> CSS pixels
+const px = (x) => box.x + x * box.s;
+const py = (y) => box.y + (1 - y) * box.s;
+
+function draw() {
+  const m = current.meta, N = m.N;
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  g.imageSmoothingEnabled = false;                     // one square per grid node, no blurring
+  g.drawImage(img, box.x, box.y, box.s, box.s);
+  g.strokeStyle = "#30363d"; g.lineWidth = 1;
+  g.strokeRect(box.x - 0.5, box.y - 0.5, box.s + 1, box.s + 1);
+
+  // axes
+  g.fillStyle = "#8b949e"; g.font = "12px sans-serif";
+  g.textAlign = "center"; g.textBaseline = "top";
+  for (const t of [0, 0.5, 1]) g.fillText(t.toFixed(1), px(t), box.y + box.s + 6);
+  g.fillText("x", px(0.5), box.y + box.s + 22);
+  g.textAlign = "right"; g.textBaseline = "middle";
+  for (const t of [0, 0.5, 1]) g.fillText(t.toFixed(1), box.x - 6, py(t));
+  g.fillText("y", box.x - 34, py(0.5));
+
+  // process boundaries: the same split as the MPI run
+  if (showRanks.checked) {
+    const L = layout(m);
+    g.strokeStyle = "rgba(255,255,255,0.85)"; g.lineWidth = 1.5; g.setLineDash([6, 4]);
+    g.beginPath();
+    for (let k = 1; k < L.Py; k++) { const y = (L.ys[k][0] - 0.5) / N; g.moveTo(px(0), py(y)); g.lineTo(px(1), py(y)); }
+    for (let k = 1; k < L.Px; k++) { const x = (L.xs[k][0] - 0.5) / N; g.moveTo(px(x), py(0)); g.lineTo(px(x), py(1)); }
+    g.stroke(); g.setLineDash([]);
+    g.font = "600 13px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    for (let a = 0; a < L.Py; a++)
+      for (let b = 0; b < L.Px; b++) {
+        const yc = (L.ys[a][0] + L.ys[a][1]) / 2 / N, xc = (L.xs[b][0] + L.xs[b][1]) / 2 / N;
+        const text = `rank ${a * L.Px + b}`;
+        g.fillStyle = "rgba(13,17,23,0.7)";
+        const w = g.measureText(text).width + 10;
+        g.fillRect(px(xc) - w / 2, py(yc) - 10, w, 20);
+        g.fillStyle = "#e6edf3"; g.fillText(text, px(xc), py(yc));
+      }
+  }
+
+  // value under the mouse
+  let text = "hover the plate to read u";
+  if (hover) {
+    const { i, j } = hover, u = current.data[frame * (N + 1) * (N + 1) + j * (N + 1) + i];
+    text = `x = ${(i / N).toFixed(3)}   y = ${(j / N).toFixed(3)}   u = ${u.toFixed(4)}`;
+  }
+  document.getElementById("hud-h").textContent = text;
+}
+
+canvas.addEventListener("mousemove", (e) => {
+  if (!current) return;
+  const r = canvas.getBoundingClientRect(), N = current.meta.N;
+  const x = (e.clientX - r.left - box.x) / box.s, y = 1 - (e.clientY - r.top - box.y) / box.s;
+  hover = x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { i: Math.round(x * N), j: Math.round(y * N) } : null;
+  draw();
+});
+canvas.addEventListener("mouseleave", () => { hover = null; if (current) draw(); });
+
+// legend
+(function () {
+  const c = document.getElementById("legend"), lg = c.getContext("2d");
+  for (let y = 0; y < c.height; y++) {
+    lg.fillStyle = `rgb(${cmap(1 - y / (c.height - 1)).join(",")})`;
+    lg.fillRect(0, y, c.width, 1);
+  }
+})();
+
 slider.oninput = () => { playing = false; playBtn.textContent = "▶ Play"; setFrame(+slider.value); };
+showRanks.onchange = () => { if (current) draw(); };
 const playBtn = document.getElementById("play");
 playBtn.onclick = () => {
   if (!current) return;
@@ -205,8 +214,6 @@ playBtn.onclick = () => {
   playing = !playing;
   playBtn.textContent = playing ? "❚❚ Pause" : "▶ Play";
 };
-document.getElementById("rotate").onchange = (e) => { controls.autoRotate = e.target.checked; };
-document.getElementById("top").onclick = () => { camera.position.set(0, 1.9, 0.001); controls.target.set(0, 0, 0); };
 
 function animate(time) {
   requestAnimationFrame(animate);
@@ -215,8 +222,6 @@ function animate(time) {
     if (frame < current.meta.frames) setFrame(frame + 1);
     else { playing = false; playBtn.textContent = "▶ Play"; }
   }
-  controls.update();
-  renderer.render(scene, camera);
 }
 requestAnimationFrame(animate);
 load();

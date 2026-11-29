@@ -196,3 +196,50 @@ use latex for clean formulas in pdf
 | `docs/study_guide.pdf` | binary, 20 pages | replaced (LaTeX build) |
 | `docs/summary.pdf` | binary, 2 pages | replaced (LaTeX build) |
 | `llm_log/LOG.md` | 165–end | appended this entry |
+
+---
+
+## 2026-11-29 19:55 and 19:57 (UTC+2): submission zip (paused) and a simpler 2D demo
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+- **Session:** https://claude.ai/code/session_01BbAY6UkzzKn25bJbfFF36U
+
+### User prompts (verbatim)
+
+```
+so now what do we need to send to the prof exactly, prepare everything in a zip
+```
+
+(interrupted by the user while I was surveying the repo, then:)
+
+```
+before continuing i am thinking of changing the demo into a simpler one, i dont think 3d is a correct choice
+```
+
+I asked which style; the user chose "2D heat map in browser".
+
+### Response (full)
+
+> The demo is now a flat 2D heat map instead of the 3D surface. Nothing changes in how you run it: `scripts/demo.sh` still runs the cluster, the serial rerun and the `cmp` check, and writes the same files.
+>
+> - The plate is shown from above, one square per grid node, with a colour scale, play/pause and a time slider. It opens on the final field; Play starts from t = 0.
+> - Dashed lines show which process computed which part. They are drawn with the same `strip_rows` rule as the C++ code, so for blocks you see the Py × Px grid and for strips the horizontal bands, each labelled with its rank.
+> - Hovering reads off x, y and u. The side panel (times, communication share, bit-identical badge) is unchanged.
+> - No libraries: three.js and `demo/vendor/` are gone, the viewer is about 230 lines of plain JavaScript.
+>
+> I tested it locally with a small 4-process blocks run and a 3-process strips run; both rendered correctly and were bit-identical. The data format is unchanged, so on heat-mac a `git pull` is enough: your existing `demo/data` from the cluster run will show in the new view. README, the study guide doc and `docs/study_guide.pdf` now describe the 2D view.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `demo/viewer.js` | 1–227 | rewritten: 2D canvas heat map, process boundaries, hover readout |
+| `demo/index.html` | 42–104 | removed the three.js import map and 3D controls; added the plot canvas, boundaries toggle, hover line |
+| `demo/vendor/` (3 files) | – | deleted (three.js no longer needed) |
+| `scripts/demo.sh` | 4, 94 | wording: 2D viewer |
+| `README.md` | 6, 214–218, 239 | describe the 2D viewer |
+| `docs/study_guide/study_guide.tex` | 612 | describe the 2D viewer |
+| `docs/study_guide.pdf` | binary | rebuilt |
+| `docs/slides.pdf` | binary, 3 pages | created (PDF render of the 3 slides, for the submission) |
+| `llm_log/LOG.md` | 199–end | appended this entry |
