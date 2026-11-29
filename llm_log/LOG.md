@@ -243,3 +243,23 @@ I asked which style; the user chose "2D heat map in browser".
 | `docs/study_guide.pdf` | binary | rebuilt |
 | `docs/slides.pdf` | binary, 3 pages | created (PDF render of the 3 slides, for the submission) |
 | `llm_log/LOG.md` | 199–end | appended this entry |
+
+---
+
+## 2026-11-29 20:03 (UTC+2): submission zip (resumed after the demo change)
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+- **Prompt:** continuation of "so now what do we need to send to the prof exactly, prepare everything in a zip" (see the previous entry).
+
+### Response (full)
+
+> Built `heat-mpi_submission.zip` (3.6 MB, 92 files): `README.txt` (what is where), `1_summary.pdf`, `2_slides.pdf`, `3_code_and_artifacts/` (the repository at commit f4e28f4 without `llm_log/`), `4_llm_conversations/` (`LOG.md` and the 2026-11-18 chat). Before sending: put the team names in `docs/background_solutions.tex` and add the exported chats to `4_llm_conversations/`.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | 246–end | appended this entry |
+
+The zip itself is outside the repository.
