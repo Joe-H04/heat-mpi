@@ -122,3 +122,43 @@ It's the Open MPI hostfile you already use as `~/hosts` on heat-mac, plus commen
 | --- | --- | --- |
 | `hosts.example` | 1–18 | created |
 | `llm_log/LOG.md` | 100–end | appended this entry |
+
+---
+
+## 2026-11-29 18:16 and 18:20 (UTC+2): team study guide
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+- **Session:** https://claude.ai/code/session_01BbAY6UkzzKn25bJbfFF36U
+
+### User prompts (verbatim)
+
+```
+before make a full documentation for the team to study
+```
+
+While it was being written:
+
+```
+you need to include code in it too right?
+```
+
+### Response (full)
+
+Reply to the second prompt, sent while working:
+
+> Yes. The examiner will point at the code and ask "what does this line do?". I'm adding the key excerpts to section 4 now, copied exactly from `src/`: the stencil, `strip_rows`, the strips halo exchange, the Cartesian setup, the column datatype, the blocks exchange, and the timing reduce. Each gets a short line-by-line explanation. Then I'll finish sections 5–9.
+
+Final reply:
+
+> The study guide is ready: Heat MPI: Team Study Guide for the Oral Exam (https://claude.ai/artifact/XJ5rJwz7RTUgpp9vkzMDMY), 25 pages as a PDF. It has 9 sections: the 60-second pitch, the cluster (with a diagram), the numerics with derivations, the code with excerpts copied from `src/` and explained, performance with a worked model example, commands and the demo, about 35 likely exam questions with answers, a speaking plan per slide, and a numbers cheat sheet with a glossary. Read sections 1, 7 and 9 first. A PDF copy is in `docs/study_guide.pdf` on the branch `claude/slides-summary-log`. I also fixed the run command in `hosts.example` (the binary is `./build/heat`).
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `docs/study_guide.pdf` | binary, 25 pages | created (export of the study guide doc) |
+| `hosts.example` | 6 | fixed the binary path to `./build/heat` |
+| `llm_log/LOG.md` | 125–end | appended this entry |
+
+Online artifact (not a file in the repo): the study guide doc linked above.

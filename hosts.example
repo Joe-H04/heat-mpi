@@ -3,7 +3,7 @@
 # Then run, as user mpi, from ~/heat on heat-mac:
 #   mpirun --hostfile ~/hosts -np 8 \
 #     --mca oob_tcp_if_include tailscale0 --mca btl_tcp_if_include tailscale0 --mca btl tcp,self \
-#     ./heat --decomp blocks --case 2 --N 2048 --r 0.24 --steps 500
+#     ./build/heat --decomp blocks --case 2 --N 2048 --r 0.24 --steps 500
 #
 # Names are Tailscale MagicDNS names. List the VM you launch from first:
 # rank 0 runs there and writes the output.
