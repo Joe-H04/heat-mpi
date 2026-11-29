@@ -408,3 +408,24 @@ mpi@heat-mac:~/heat$
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 20:19 (UTC+2): git am ran twice
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+The output of `git am /tmp/heat_changes.mbox` on heat-mac: "Patch failed at 0001 … already exists in index", while `head -1 demo/viewer.js` printed the 2D header and `git log` showed e43818a "LLM log: entry on the unrequested push" on top.
+
+### Response (full)
+
+> The patch was already applied (the first `git am` from the earlier paste succeeded); the second run failed because the files already exist. Run `git am --abort` to cancel only the second attempt; HEAD stays on e43818a with all 9 commits. Check with `git status` and `git log --oneline -10`, then run `scripts/demo.sh` and open the address in a private window.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
