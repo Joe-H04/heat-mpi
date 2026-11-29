@@ -477,3 +477,28 @@ the demo aint working
 | `demo/index.html` | 104 | load `viewer.js?v=2d` |
 | `scripts/demo.sh` | 97–105 | serve `demo/` with caching off |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 21:33 (UTC+2): which code to present
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+how many codes do we need to present like the ones the prof will ask us about
+```
+
+(The previous request, a PDF explaining the code, was interrupted by the user after I had read the source files; nothing was written.)
+
+### Response (full)
+
+> The code the professor can ask about is the solver: 6 files in `src/` (858 lines), of which 8 excerpts matter most (stencil and indexing, serial loop, `strip_rows`, strips halo exchange, blocks grid setup, column datatype and 4-way exchange, timing with `MPI_Reduce`, gather/output and the stability check). The 3 small helper programs (`hello.cpp`, `pingpong.cpp`, `membw.cpp`) are good to recognise; the scripts only need one sentence each. The full text is the chat reply of this turn.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
