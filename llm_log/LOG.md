@@ -502,3 +502,37 @@ how many codes do we need to present like the ones the prof will ask us about
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 21:36 (UTC+2): comments on every important step of the code
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+update the code and add comments to every important step so if the prof ask something we can respond easily
+```
+
+### Response (full)
+
+> Added explanatory comments to all 6 solver files in `src/` and to `hello.cpp`, `pingpong.cpp` and `membw.cpp` (214 lines added). The comments answer the likely exam questions where they arise: why r <= 1/4, why row-major storage forces `MPI_Type_vector` for columns, why one shared `stencil()` gives bit-identical results, why `MPI_Sendrecv` (no deadlock), what `MPI_PROC_NULL`, `MPI_Dims_create`, `MPI_Cart_create` (no reorder) and `MPI_Cart_shift` do, why corners are not exchanged, why `MPI_Gatherv`, why the times are the maximum over ranks, and what the ping-pong and bandwidth programs measure. No code was changed: every file was compiled before and after with the project's flags and the machine code (objdump) is identical; a short `check_decomp.sh` run passed 36/36 for strips and 36/36 for blocks. The study guide's file-size table was updated (tex, PDF and online doc). Delivered as `heat_comments.mbox` for `git am` (not pushed).
+
+### Files created or modified
+
+| File | Lines (new file) | Change |
+| --- | --- | --- |
+| `src/common.hpp` | 2–5, 13–17, 20, 23–25, 34, 37, 40–45, 52–61, 67, 76–78, 86–88, 96–97, 100–101, 118–119 | comments added |
+| `src/field.cpp` | 2–9, 15, 18, 24–25, 28, 44, 49–52, 58, 62 | comments added |
+| `src/serial.cpp` | 2–4, 15–16, 18–20, 35–36, 38–41, 44–48, 51, 54, 58 | comments added |
+| `src/strips.cpp` | 15–18, 27–30, 43–44, 50, 54, 61, 64, 74–75, 83–85, 88, 93, 112, 115, 119–122, 124–125, 128–129, 134–136, 146, 150–151, 156–157, 162 | comments added |
+| `src/blocks.cpp` | 16–21, 29–31, 34, 50–52, 58, 60–61, 74, 77, 79, 87–90, 101, 111, 130, 157, 160, 164–166, 173, 183–184, 194, 198–199, 204, 212 | comments added |
+| `src/main.cpp` | 2–10, 47, 112–113, 123–124, 140, 170–171, 192, 199, 252–253, 260, 292–296 | comments added |
+| `hello.cpp` | 1–3, 13 | comments added |
+| `pingpong.cpp` | 1–8, 28, 41–42, 56 | comments added |
+| `membw.cpp` | 8–12, 24 | comments added |
+| `docs/study_guide/study_guide.tex` | 232–237 | comments added |
+| `docs/study_guide.pdf` | binary | rebuilt |
+| `llm_log/LOG.md` | 505–end | appended this entry |
