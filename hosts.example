@@ -1,0 +1,18 @@
+# Open MPI hostfile for the 3-VM Tailscale cluster.
+# Copy it to ~/hosts on heat-mac:   cp hosts.example ~/hosts
+# Then run, as user mpi, from ~/heat on heat-mac:
+#   mpirun --hostfile ~/hosts -np 8 \
+#     --mca oob_tcp_if_include tailscale0 --mca btl_tcp_if_include tailscale0 --mca btl tcp,self \
+#     ./heat --decomp blocks --case 2 --N 2048 --r 0.24 --steps 500
+#
+# Names are Tailscale MagicDNS names. List the VM you launch from first:
+# rank 0 runs there and writes the output.
+# slots = MPI ranks allowed on that VM (= its vCPUs).
+
+# heat-mac:  MacBook Pro M5, 4 vCPU (ARM64)
+# heat-win1: Lenovo LOQ i7-13650HX, 2 vCPU (x86-64)
+# heat-win2: desktop i9-14900KS, 2 vCPU (x86-64)
+
+heat-mac slots=4
+heat-win1 slots=2
+heat-win2 slots=2

@@ -97,3 +97,28 @@ Not from his message but still needed: merge the branch into `master`, put the t
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | 56–end | appended this entry |
+
+---
+
+## 2026-11-29 18:11 (UTC+2): hosts.example
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+- **Session:** https://claude.ai/code/session_01BbAY6UkzzKn25bJbfFF36U
+
+### User prompt (verbatim)
+
+```
+what i should put in hosts.example
+```
+
+### Response (full)
+
+It's the Open MPI hostfile you already use as `~/hosts` on heat-mac, plus comments: the three Tailscale names with their slot counts (heat-mac 4, heat-win1 2, heat-win2 2), the launching VM first, and the mpirun line with the Tailscale MCA flags. I wrote it as `hosts.example` at the repo root and committed it to the branch `claude/slides-summary-log`. The perf scripts and Open MPI both skip the `#` comment lines.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `hosts.example` | 1–18 | created |
+| `llm_log/LOG.md` | 100–end | appended this entry |
