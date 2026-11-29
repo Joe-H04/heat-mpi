@@ -309,3 +309,26 @@ who told you to add it on github, i need to do it.
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally only, not pushed) |
+
+---
+
+## 2026-11-29 20:09 (UTC+2): how to test the demo
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+how to test the demo
+```
+
+### Response (full)
+
+> Four steps on heat-mac: (0) apply the changes with `git am`; (1) a 10-second viewer test with the saved data (`cd demo && python3 -m http.server 8000`, open it from the Mac, hard-refresh); (2) a fast local run on heat-mac only (`echo "heat-mac slots=4" > /tmp/local_hosts`, then `HOSTFILE=/tmp/local_hosts scripts/demo.sh --P 4 --decomp blocks --T 0.02`); (3) the cluster check (VMs up, `tailscale ping` direct, `mpirun ... hostname`), then the real demo `scripts/demo.sh`. Plus a checklist of what to click and what to compare in the browser.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally, not pushed) |
