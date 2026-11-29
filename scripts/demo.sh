@@ -95,5 +95,13 @@ if [ "$SERVE" -eq 1 ]; then
   for ip in $(hostname -I); do
     case "$ip" in *:*) ;; *) echo "    http://$ip:$PORT/" ;; esac
   done
-  cd "$ROOT/demo" && python3 -m http.server "$PORT"
+  # serve demo/ with caching off, so the browser never mixes old and new files
+  cd "$ROOT/demo" && python3 - "$PORT" << 'PY'
+import http.server, sys
+class NoCache(http.server.SimpleHTTPRequestHandler):
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+http.server.ThreadingHTTPServer(("", int(sys.argv[1])), NoCache).serve_forever()
+PY
 fi
