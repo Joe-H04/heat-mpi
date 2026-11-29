@@ -834,3 +834,31 @@ The output of step 1 on heat-mac (commit b51a6b6 'Revert "Reapply "Demo: show wh
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 22:15 (UTC+2): which machine worked on each part, without changing the program
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+where is the device that worked on each part
+```
+
+(with a screenshot of the working 2D demo: case 1, 8 ranks, strips, 61.49 s on the cluster vs 63.0 ms on 1 process, 99.98 % communicating, bit-identical)
+
+### Response (full)
+
+> The machine labels were removed with the fallback because they needed a program change. They are back without touching the program: `scripts/demo.sh` first runs `mpirun` with the same hostfile, `--map-by` and `-np`, launching `bash -c 'echo $OMPI_COMM_WORLD_RANK $(hostname)'` instead of the solver, which gives the machine of every rank; it stores that list in each case's JSON (`rank_hosts`). The viewer labels each part "rank k · machine", frames it in the machine's colour and colours the machine list. No rebuild, nothing to do on the Windows VMs; older data still shows plain rank labels. Tested locally (probe sorted by rank, both cases bit-identical, viewer rendered). Delivered as `heat_demo_labels.mbox` (not pushed).
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `scripts/demo.sh` | 43–50, 76, 80–82 | placement probe, `rank_hosts` in the JSON |
+| `demo/viewer.js` | 21–30, 113, 115–116, 185–199 | machine colours, labels and frames |
+| `demo/index.html` | 34, 89, 105 | colour dot style, footer text, `viewer.js?v=2f` |
+| `llm_log/LOG.md` | 837–end | appended this entry (and the 21:56–22:12 entries in the commit before) |
