@@ -615,3 +615,222 @@ ok
 | `docs/study_guide/study_guide.tex` | 612 | modified |
 | `docs/study_guide.pdf` | binary | rebuilt |
 | `llm_log/LOG.md` | 583–end | appended this entry |
+
+---
+
+## 2026-11-29 21:56 (UTC+2): running the demo after the rebuild
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+i run mpi@heat-mac:~/heat$ scripts/demo.sh normally after building right?
+```
+
+### Response (full)
+
+> Yes, but only once all three VMs run the new build: the new program makes one extra collective call (MPI_Gather of the per-rank times), so an old binary on heat-win1 or heat-win2 would not join it and the run would hang at the end. Steps: apply the patch and `cmake --build build` on all 3 VMs, check with `git log --oneline -1` on each, then `scripts/demo.sh` on heat-mac and open the address in a private window. If it hangs after "cluster run", press Ctrl+C: one VM still has the old binary.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 21:58 (UTC+2): demo run taking long
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+why is the run taking so long
+```
+
+### Response (full)
+
+> Normal duration is about 50 s per case on the cluster (6827 steps, each waiting ~2-7 ms for the network), so about 2 minutes for both cases. Three causes if it is much longer: (1) a hang because heat-win1/heat-win2 still have the old binary (the new one makes an extra collective call); (2) Tailscale fell back to the DERP relay (~55 ms per message, about 10x slower); (3) a VM asleep. Checks: Ctrl+C, `git log --oneline -1` on each VM, `tailscale ping heat-win1/heat-win2` from heat-mac, then a 2-step test run. Asked the user to paste the terminal output.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 22:01 (UTC+2): demo hangs after rebuilding heat-mac only
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+(screenshot only) heat-mac terminal: a first `scripts/demo.sh` finished case 1 and was interrupted in case 2; then `cmake --build build` on heat-mac; `scripts/demo.sh` interrupted in case 1; `tailscale ping heat-win1` and `heat-win2` both direct (5 ms); `scripts/demo.sh` started again, waiting after the mpirun line.
+
+### Response (full)
+
+> The network is fine (both pings direct). The hang is the version mismatch: heat-mac now runs the new program, heat-win1 and heat-win2 the old one, so the new final MPI_Gather never completes. Also, a case prints nothing for about 50 s, so wait at least 90 s before pressing Ctrl+C. Fix: Ctrl+C; push from heat-mac (`git push origin master`); on heat-win1 and heat-win2 `cd ~/heat && git pull && cmake --build build`; check all three with `git log --oneline -1`; run the 2-step test, then `scripts/demo.sh`. Alternative without pushing: transfer and `git am` the four patch files on each Windows VM in order.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 22:02 (UTC+2): same commit on all VMs
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+the log is correct
+```
+
+### Response (full)
+
+> If `git log` shows the same commit on all three VMs, the code is the same, but the binary only changes after `cmake --build build`. Check on each VM: `ls -l build/heat` (time must be after the pull), rebuild if not. Then the 2-step test from heat-mac; if it hangs, test each Windows VM alone with heat-mac (`--host heat-mac:1,heat-win1:1 -np 2`) to find the one that blocks, and paste the output.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 22:04 (UTC+2): progress output (stopped) and falling back to the working version
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompts (verbatim)
+
+```
+why not add more logs when running the program...
+```
+
+(I started adding a `--progress` mode; the user stopped the edit before it was written, then:)
+
+```
+you know what, lets fallback to the working version
+```
+
+### Response (full)
+
+> Reverted the "machine per region and per-rank times" change (git revert of that commit): the program and the viewer are back to the version that worked (2D viewer, no extra MPI call, comments kept). The interrupted `--progress` edit was never written. On heat-mac: `git revert --no-edit` of the commit "Demo: show which machine computed each part…", then `cmake --build build`; push and rebuild the Windows VMs only if they had pulled the reverted commit. Then the 2-step test and `scripts/demo.sh`.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `src/common.hpp`, `src/serial.cpp`, `src/strips.cpp`, `src/blocks.cpp`, `src/main.cpp`, `demo/viewer.js`, `demo/index.html`, `README.md`, `docs/study_guide/study_guide.tex`, `docs/study_guide.pdf` | – | reverted to their state before the 21:47 change (git revert) |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 22:06 (UTC+2): how to tell which version a VM runs
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompts (verbatim)
+
+```
+they are not running the old wtf are you talking about
+```
+
+```
+how to know if they are running the old
+```
+
+### Response (full)
+
+> Acknowledged my wrong assumption (the user had already said the Windows VMs had the new commit). Check per VM: `grep -c rank_hosts build/heat` prints 1 for a binary built with the machines change and 0 for the working version; `git log --oneline -1` shows the source. All three must print 0 after the fallback: on any VM that prints 1, run the same `git revert` command (or `git pull` after pushing the revert) and `cmake --build build`.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 22:07 (UTC+2): heat-win2 has the new source but the old binary
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+mpi@heat-win2:~/heat$ cd ~/heat
+git log --oneline -1
+grep -c rank_hosts build/heat
+3fbc61c (HEAD -> master, origin/master, origin/HEAD) LLM log: demo machines and per-rank times
+0
+mpi@heat-win2:~/heat$
+```
+
+### Response (full)
+
+> heat-win2 pulled the new source (so it was pushed) but was never rebuilt: its program is the old one, while heat-mac runs the new one, which is exactly the mismatch behind the hang. Fallback: on heat-mac `git revert` the machines commit, `cmake --build build`, `git push origin master`; then on heat-win2 and heat-win1 `git pull && cmake --build build`; check `grep -c rank_hosts build/heat` = 0 and the same `git log --oneline -1` on all three; then the 2-step test and `scripts/demo.sh`.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 22:10 (UTC+2): exact commands per machine
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+tell me what to run exactly on each machine so i can paste the output before running
+```
+
+### Response (full)
+
+> Three copy-paste blocks in order: (1) heat-mac: revert the machines commit, rebuild, push, print commit and `grep -c rank_hosts`; (2) heat-win1 and heat-win2: pull, rebuild, print commit and grep; (3) heat-mac: the 2-step test on all 8 ranks. The user pastes all outputs before running the demo.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 22:12 (UTC+2): revert done, 8-process test passes
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+The output of step 1 on heat-mac (commit b51a6b6 'Revert "Reapply "Demo: show which machine…""', rebuild, push 8249636..b51a6b6, grep = 0) and of the 2-step test: `decomp=strips P=8 Py=8 Px=1 case=1 N=64 steps=2 … t_total=0.024400 … nodes=3 hosts=heat-mac:4,heat-win1:2,heat-win2:2`.
+
+### Response (full)
+
+> All good. The "Reapply" in the message means the revert command had already been run once before (it reverted, then the second run re-applied, this third run removed it again); the end state is the working version, confirmed by grep = 0 and the 8-process run on all 3 VMs finishing in 0.02 s. Safe to run `scripts/demo.sh` now (about a minute per case, silent while running). Afterwards, `git pull && cmake --build build` on heat-win1 and heat-win2 so all three have identical source.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
