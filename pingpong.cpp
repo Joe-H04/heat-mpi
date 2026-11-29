@@ -1,3 +1,11 @@
+// pingpong.cpp -- latency and bandwidth between two ranks (two VMs, or one VM).
+//
+// Rank 0 sends m bytes to rank 1, which sends them straight back (a "round trip").
+// Repeated for m = 8 B ... 16 MB (doubling). One-way time = round trip / 2.
+// scripts/fit_pingpong.py fits t(m) = t_s + m * t_w to these times:
+//   t_s = latency (fixed cost per message, from small m),
+//   1/t_w = bandwidth (from the slope at large m).
+// These two numbers feed the performance model of Part 4.
 #include <mpi.h>
 #include <cstdio>
 #include <vector>
@@ -17,6 +25,7 @@ int main(int argc, char** argv) {
     char other[MPI_MAX_PROCESSOR_NAME] = {0};
     int len;
     MPI_Get_processor_name(name, &len);
+    // rank 1 tells rank 0 its host name, so the output says which link was measured
     if (rank == 0) MPI_Recv(other, MPI_MAX_PROCESSOR_NAME, MPI_CHAR, 1, 99, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
     else           MPI_Send(name, len + 1, MPI_CHAR, 0, 99, MPI_COMM_WORLD);
 
@@ -29,8 +38,8 @@ int main(int argc, char** argv) {
     }
 
     for (long m = 8; m <= max_bytes; m *= 2) {
-        int reps = (int)std::clamp(max_bytes / m, 10L, 200L);
-        int warm = 3;
+        int reps = (int)std::clamp(max_bytes / m, 10L, 200L);  // more repetitions for small messages
+        int warm = 3;                       // warm-up round trips, not timed (connection set-up, caches)
         double t0 = 0.0;
         for (int it = 0; it < warm + reps; ++it) {
             if (it == warm) { MPI_Barrier(MPI_COMM_WORLD); t0 = MPI_Wtime(); }
@@ -44,7 +53,7 @@ int main(int argc, char** argv) {
         }
         double t = MPI_Wtime() - t0;
         if (rank == 0) {
-            double rt = t / reps, ow = rt / 2.0;
+            double rt = t / reps, ow = rt / 2.0;    // average round trip, one-way time
             std::printf("%ld,%d,%.3f,%.3f,%.3f\n", m, reps, rt * 1e6, ow * 1e6, m / ow / 1e6);
             std::fflush(stdout);
         }

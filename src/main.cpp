@@ -1,4 +1,13 @@
 // main.cpp -- command-line interface, stability check, output and summary line
+//
+// Flow of a run:
+//   1. MPI_Init; parse the options; refuse an unstable r (r > 1/4) unless --force
+//   2. compute dt and the number of steps from N, r and T (or --steps)
+//   3. sanity checks (serial needs 1 process, at least one row/column per process)
+//   4. run_serial / run_strips / run_blocks  (the time loop, timed)
+//   5. rank 0 writes the field file, prints ONE summary line (key=value), and for
+//      test V the error against the exact solution
+// The summary line is what scripts/perf_runs.py and check_decomp.sh read.
 #include "common.hpp"
 
 #include <mpi.h>
@@ -35,6 +44,7 @@ void usage()
         "  --frames  number of snapshot intervals F (with --snap)\n");
 }
 
+// Strict number parsing: the whole string must be a number ("12abc" is refused)
 bool to_long(const char* s, long& v)
 {
     errno = 0;
@@ -99,6 +109,8 @@ bool parse(int argc, char** argv, Params& p, std::string& err)
     if (p.snap.empty() != (p.frames == 0)) { err = "--snap and --frames go together"; return false; }
 
     // Stability check (Task 6.3): the explicit 2D scheme is stable only for r <= 1/4.
+    // Above it the checkerboard mode grows by |1 - 8r| > 1 per step and the
+    // solution explodes; --force exists only to show that (results/unstable.png).
     if (p.r > R_MAX && !p.force) {
         char buf[256];
         std::snprintf(buf, sizeof buf,
@@ -108,7 +120,8 @@ bool parse(int argc, char** argv, Params& p, std::string& err)
         return false;
     }
 
-    // Time step (alpha = 1)
+    // Time step (alpha = 1). r = dt/h^2, so dt = r h^2: halving h means 4x smaller
+    // dt and 4x more steps -- the price of an explicit scheme.
     p.h = 1.0 / p.N;
     const double h2 = p.h * p.h;
     if (p.steps >= 0) {
@@ -124,6 +137,7 @@ bool parse(int argc, char** argv, Params& p, std::string& err)
     return true;
 }
 
+// Each rank sends its machine name to rank 0 (MPI_Gather), which counts them.
 // Which machines the ranks ran on, in rank order of first appearance, e.g.
 // "heat-mac:4,heat-win1:2,heat-win2:2". Collective: every rank must call it.
 // Returns the text on rank 0 and the number of machines in `nodes`.
@@ -153,6 +167,8 @@ std::string hosts_summary(int rank, int size, int& nodes)
     return s;
 }
 
+// The field files are raw little-endian doubles (read by Python and the web
+// viewer). x86-64 and ARM64 are both little-endian; this guards against others.
 bool little_endian()
 {
     const std::uint16_t x = 1;
@@ -173,13 +189,14 @@ bool write_field(const std::string& file, const std::vector<double>& u)
 
 int main(int argc, char** argv)
 {
-    MPI_Init(&argc, &argv);
+    MPI_Init(&argc, &argv);                 // start MPI: from here every process runs this code
     int rank = 0, size = 1;
     MPI_Comm_rank(MPI_COMM_WORLD, &rank);
     MPI_Comm_size(MPI_COMM_WORLD, &size);
 
     Params p;
     std::string err;
+    // every rank parses the same command line, so every rank gets the same Params
     if (!parse(argc, argv, p, err)) {
         if (rank == 0) {
             if (err != "help") std::fprintf(stderr, "heat: error: %s\n\n", err.c_str());
@@ -232,12 +249,15 @@ int main(int argc, char** argv)
         snap.file = std::fopen(p.snap.c_str(), "wb");
         if (!snap.file) snap_ok = 0;
     }
+    // only rank 0 opens the file; it tells everyone whether that worked, so that
+    // all ranks stop together instead of some waiting forever in a collective call
     MPI_Bcast(&snap_ok, 1, MPI_INT, 0, MPI_COMM_WORLD);
     if (!snap_ok) {
         if (rank == 0) std::fprintf(stderr, "heat: error: could not open %s\n", p.snap.c_str());
         MPI_Finalize();
         return 1;
     }
+    // ---- the time loop: one of the three versions ----
     Timing tm;
     if (p.decomp == "serial")      tm = run_serial(p, u, snap);
     else if (p.decomp == "strips") tm = run_strips(p, u, need_field, snap);
@@ -269,7 +289,11 @@ int main(int argc, char** argv)
                 tm.total, tm.comp, tm.comm, nodes, hosts.c_str());
 
     if (p.test_case == 'V') {
-        // error against the exact solution, over all nodes (boundary error is 0)
+        // error against the exact solution, over all nodes (boundary error is 0):
+        //   max norm  e_inf = max |e|
+        //   L2 norm   e_l2  = sqrt(h^2 * sum e^2)  (discrete version of the integral)
+        // scripts/convergence.py runs N = 16..256 and computes the order
+        // p = log2(e_N / e_2N) from these numbers: we get p = 2.000.
         const int nx = p.N + 1;
         double e_inf = 0.0, e_sq = 0.0;
         for (int j = 0; j <= p.N; ++j)

@@ -5,6 +5,11 @@
 //
 // Three arrays of 20 million doubles (160 MB each) are far larger than any cache,
 // so the result is the bandwidth of main memory. Best of 10 repetitions.
+//
+// Why it matters: the heat stencil does 7 flops per node but moves at least
+// 16 bytes (read u_old, write u_new), so it is MEMORY-BOUND. The best possible
+// time per node is about 16 B / bandwidth, e.g. 0.16 ns on heat-mac (100 GB/s)
+// and 0.84 ns on heat-win1 (19 GB/s) -- which is why heat-win1 is the slowest VM.
 #include <omp.h>
 
 #include <algorithm>
@@ -16,7 +21,7 @@ int main()
 {
     const long n = 20'000'000;
     std::vector<double> a(n), b(n), c(n);
-#pragma omp parallel for
+#pragma omp parallel for                    // first touch by the same threads that use the data later
     for (long i = 0; i < n; ++i) { a[i] = 1.0; b[i] = 2.0; c[i] = 0.0; }
 
     double best_copy = 1e30, best_triad = 1e30;

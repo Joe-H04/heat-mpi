@@ -229,12 +229,12 @@ One C++17 program (\code{build/heat}) runs serial, strips or blocks (\code{--dec
 \toprule
 File & Lines & What it does \\
 \midrule
-\code{src/common.hpp} & 95 & \code{Params}, \code{idx()}, \code{stencil()}, \code{R\_MAX = 0.25}, \code{Snapshots}, \code{Timing} \\
-\code{src/field.cpp} & 55 & boundary and initial values for cases 1, 2, V; exact solution of V \\
-\code{src/serial.cpp} & 54 & the reference time loop \\
-\code{src/strips.cpp} & 151 & 1D strips: row split, 2 \code{MPI\_Sendrecv}, \code{MPI\_Gatherv} \\
-\code{src/blocks.cpp} & 197 & 2D blocks: Cartesian grid, 4 \code{MPI\_Sendrecv}, column datatype \\
-\code{src/main.cpp} & 306 & options, stability check, $\Delta t$, output file, error vs.\ exact, timing line \\
+\code{src/common.hpp} & 120 & \code{Params}, \code{idx()}, \code{stencil()}, \code{R\_MAX = 0.25}, \code{Snapshots}, \code{Timing} \\
+\code{src/field.cpp} & 69 & boundary and initial values for cases 1, 2, V; exact solution of V \\
+\code{src/serial.cpp} & 63 & the reference time loop \\
+\code{src/strips.cpp} & 170 & 1D strips: row split, 2 \code{MPI\_Sendrecv}, \code{MPI\_Gatherv} \\
+\code{src/blocks.cpp} & 220 & 2D blocks: Cartesian grid, 4 \code{MPI\_Sendrecv}, column datatype \\
+\code{src/main.cpp} & 330 & options, stability check, $\Delta t$, output file, error vs.\ exact, timing line \\
 \code{scripts/} & -- & checks, convergence, ping-pong fit, performance runs and model, demo \\
 \bottomrule
 \end{tabularx}
