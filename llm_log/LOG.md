@@ -355,3 +355,26 @@ how to run the demo
 | File | Lines | Change |
 | --- | --- | --- |
 | `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
+
+---
+
+## 2026-11-29 20:13 (UTC+2): demo still shows 3D
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+the demo is still 3d
+```
+
+### Response (full)
+
+> Diagnosis steps: check in the heat-mac VM whether `demo/viewer.js` is the new one (`head -1 demo/viewer.js` must say "2D heat map"). If it still says "3D view", the patch was not applied in that VM: copy `heat_changes.mbox` into it and run `git am`. If it already says 2D, the browser is showing a cached page: open a private window or hard-refresh. The full text is the chat reply of this turn.
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
