@@ -536,3 +536,26 @@ update the code and add comments to every important step so if the prof ask some
 | `docs/study_guide/study_guide.tex` | 232–237 | comments added |
 | `docs/study_guide.pdf` | binary | rebuilt |
 | `llm_log/LOG.md` | 505–end | appended this entry |
+
+---
+
+## 2026-11-29 21:44 (UTC+2): how to push
+
+- **Team member:** Joe Houeiss (Joe-H04)
+- **Tool and model:** Claude (claude.ai, agent session), Claude Opus 5.5 (`claude-opus-5-5`)
+
+### User prompt (verbatim)
+
+```
+how to push the changes
+```
+
+### Response (full)
+
+> On heat-mac as `mpi` in `~/heat`: check that both patches are applied (`git log --oneline -5`, top commit "LLM log: code comments"; `git status` clean apart from `demo/data/`), then `git push origin master`. If git asks for a password, use a GitHub personal access token (or `gh auth login`). Optional: delete my old branch with `git push origin --delete claude/slides-summary-log`. Then `git pull` on heat-win1 and heat-win2 (no rebuild needed: the code changes are comments only).
+
+### Files created or modified
+
+| File | Lines | Change |
+| --- | --- | --- |
+| `llm_log/LOG.md` | appended at the end | this entry (committed locally only) |
